@@ -1128,13 +1128,13 @@ pushout_iso' {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B�
         (l_r_cancel {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃
           id1 id2).1
 
--- @generated pushout_iso*
--- OVERRIDE (hand-written: overrides/Cubical.Hits.Pushout.Properties/pushout_iso*.antt)
+-- @generated pushout_iso-star
+-- OVERRIDE (hand-written: overrides/Cubical.Hits.Pushout.Properties/pushout_iso-star.antt)
 -- As generated, with the translator's two holes filled: Agda's funExt (λ { (lift x) → cong lift
 -- (fun_ext⁻ id1 x) }) (and likewise for id2) is a pattern-matching λ on Lift's constructor, which
 -- has no antt spelling; Lift is a record here, so the same path is λ x i. record { lower = id1 i
 -- x.lower }, which agrees with Agda's on lift x definitionally (pushout_iso→≡ relies on that).
-unfoldable pub pushout_iso* {ℓA₁ ℓB₁ ℓC₁ ℓA₂ ℓB₂ ℓC₂} :
+unfoldable pub pushout_iso-star {ℓA₁ ℓB₁ ℓC₁ ℓA₂ ℓB₂ ℓC₂} :
     {A₁ : Type ℓA₁} {B₁ : Type ℓB₁} {C₁ : Type ℓC₁} {A₂ : Type ℓA₂} {B₂ : Type ℓB₂} {C₂ : Type ℓC₂}
     (f₁ : A₁ → B₁) (g₁ : A₁ → C₁) (f₂ : A₂ → B₂) (g₂ : A₂ → C₂) (A≃ : ◌≃◌ A₁ A₂) (B≃ : ◌≃◌ B₁ B₂)
     (C≃ : ◌≃◌ C₁ C₂)
@@ -1146,7 +1146,7 @@ unfoldable pub pushout_iso* {ℓA₁ ℓB₁ ℓC₁ ℓA₂ ℓB₂ ℓC₂} :
       (◌∘◌ {A = A₁} {B = λ x. A₂} {C = λ a x. C₂} (λ a. g₂) A≃.0))
     → Iso (Pushout {A = A₁} {B = B₁} {C = C₁} f₁ g₁) (Pushout {A = A₂} {B = B₂} {C = C₂} f₂ g₂)
 unfolding Lift≃Lift comp_iso PushoutLift-Iso pushout_iso' fun_ext
-pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃ id1
+pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃ id1
       id2 =
     comp_iso
       {(ℓA₁ ⊔ ℓB₁) ⊔ ℓC₁, ((ℓA₁ ⊔ ℓB₁) ⊔ ℓC₁) ⊔ (ℓA₁ ⊔ (ℓA₂ ⊔ (ℓB₁ ⊔ (ℓB₂ ⊔ (ℓC₁ ⊔ ℓC₂))))),
@@ -1329,22 +1329,22 @@ unfoldable pub pushout_iso→≡ {ℓA₁ ℓB₁ ℓC₁ ℓA₂ ℓB₂ ℓC�
       (◌∘◌ {A = A₁} {B = λ x. A₂} {C = λ a x. C₂} (λ a. g₂) A≃.0))
     (x : Pushout {A = A₁} {B = B₁} {C = C₁} f₁ g₁)
     → ◌≡◌ {A = Pushout {A = A₂} {B = B₂} {C = C₂} f₂ g₂}
-        ((pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃
+        ((pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃
             C≃ id1 id2).fun
           x)
         (pushout_iso→ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃
           C≃ id1 id2 x)
-unfolding fun_ext⁻ pushout_iso* pushout_iso→
+unfolding fun_ext⁻ pushout_iso-star pushout_iso→
 pushout_iso→≡ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃ id1
       id2 (inl x) =
     λ x'.
-      (pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃
+      (pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃
           id1 id2).fun
         (inl x)
 pushout_iso→≡ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃ id1
       id2 (inr x) =
     λ x'.
-      (pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃
+      (pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃
           id1 id2).fun
         (inr x)
 pushout_iso→≡ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃ id1
@@ -1388,7 +1388,7 @@ pushout_iso {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂
 
     self_inv : Pushout {A = A₂} {B = B₂} {C = C₂} f₂ g₂ → Pushout {A = A₁} {B = B₁} {C = C₁} f₁ g₁
     self_inv =
-        (pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃
+        (pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃
           C≃ id1 id2).inv
 
     self_right_inv :
@@ -1398,12 +1398,12 @@ pushout_iso {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂
         ◌∙◌ {A = Pushout {A = A₂} {B = B₂} {C = C₂} f₂ g₂}
           {x = pushout_iso→ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
             A≃ B≃ C≃ id1 id2
-            ((pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
+            ((pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
                 A≃ B≃ C≃ id1 id2).inv
               x)}
-          {y = (pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
+          {y = (pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
               A≃ B≃ C≃ id1 id2).fun
-            ((pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
+            ((pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
                 A≃ B≃ C≃ id1 id2).inv
               x)}
           {z = x}
@@ -1412,12 +1412,12 @@ pushout_iso {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂
               (λ k.
                 pushout_iso→≡ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂
                   g₂ A≃ B≃ C≃ id1 id2
-                  ((pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁
+                  ((pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁
                       f₂ g₂ A≃ B≃ C≃ id1 id2).inv
                     x)
                   k)
               i)
-          ((pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃
+          ((pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃
               B≃ C≃ id1 id2).right_inv
             x)
 
@@ -1426,25 +1426,25 @@ pushout_iso {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂
           {B = Pushout {A = A₂} {B = B₂} {C = C₂} f₂ g₂} self_fun self_inv
     self_left_inv = λ x.
         ◌∙◌ {A = Pushout {A = A₁} {B = B₁} {C = C₁} f₁ g₁}
-          {x = (pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
+          {x = (pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
               A≃ B≃ C≃ id1 id2).inv
             (pushout_iso→ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃
               B≃ C≃ id1 id2 x)}
-          {y = (pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
+          {y = (pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
               A≃ B≃ C≃ id1 id2).inv
-            ((pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
+            ((pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂
                 A≃ B≃ C≃ id1 id2).fun
               x)}
           {z = x}
           (λ i.
-            (pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃
+            (pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃
                 B≃ C≃ id1 id2).inv
               (rev {A = Pushout {A = A₂} {B = B₂} {C = C₂} f₂ g₂}
                 (λ k.
                   pushout_iso→≡ {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂
                     g₂ A≃ B≃ C≃ id1 id2 x k)
                 i))
-          ((pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃
+          ((pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃
               B≃ C≃ id1 id2).left_inv
             x)
 

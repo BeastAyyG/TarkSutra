@@ -1017,7 +1017,7 @@ pushoutIdfunEquiv	pushout_idfun_equiv
 pushoutIdfunEquiv'	pushout_idfun_equiv'
 pushoutIso	pushout_iso
 pushoutIso'	pushout_iso'
-pushoutIso*	pushout_iso*
+pushoutIso*	pushout_iso-star
 pushoutIso→	pushout_iso→
 pushoutIso→≡	pushout_iso→≡
 pushoutSwitchEquiv	pushout_switch_equiv

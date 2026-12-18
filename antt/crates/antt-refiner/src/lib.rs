@@ -26,6 +26,7 @@ mod ahead;
 mod audit;
 mod block;
 mod call;
+#[path = "constructors.rs"]
 mod con;
 mod cube;
 mod cx;

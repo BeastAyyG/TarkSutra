@@ -13,7 +13,7 @@ from cubical.Cubical.Foundations.Prelude use lift_fun
 -- (funExt⁻ id1 x) }) (and likewise for id2) is a pattern-matching λ on Lift's constructor, which
 -- has no antt spelling; Lift is a record here, so the same path is λ x i. record { lower = id1 i
 -- x.lower }, which agrees with Agda's on lift x definitionally (pushoutIso→≡ relies on that).
-abbrev pub pushout_iso* {ℓA₁ ℓB₁ ℓC₁ ℓA₂ ℓB₂ ℓC₂} :
+abbrev pub pushout_iso-star {ℓA₁ ℓB₁ ℓC₁ ℓA₂ ℓB₂ ℓC₂} :
     {A₁ : Type ℓA₁}
     → {B₁ : Type ℓB₁} → {C₁ : Type ℓC₁} → {A₂ : Type ℓA₂} → {B₂ : Type ℓB₂} → {C₂ : Type ℓC₂}
     → (f₁ : A₁ → B₁) → (g₁ : A₁ → C₁) → (f₂ : A₂ → B₂) → (g₂ : A₂ → C₂)
@@ -27,7 +27,7 @@ abbrev pub pushout_iso* {ℓA₁ ℓB₁ ℓC₁ ℓA₂ ℓB₂ ℓC₂} :
     → Iso {(ℓA₁ ⊔ ℓB₁) ⊔ ℓC₁, (ℓA₂ ⊔ ℓB₂) ⊔ ℓC₂}
         (Pushout {ℓA₁, ℓB₁, ℓC₁} {A = A₁} {B = B₁} {C = C₁} f₁ g₁)
         (Pushout {ℓA₂, ℓB₂, ℓC₂} {A = A₂} {B = B₂} {C = C₂} f₂ g₂)
-pushout_iso* {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃ id1
+pushout_iso-star {A₁ = A₁} {B₁ = B₁} {C₁ = C₁} {A₂ = A₂} {B₂ = B₂} {C₂ = C₂} f₁ g₁ f₂ g₂ A≃ B≃ C≃ id1
       id2 =
     comp_iso
       {(ℓA₁ ⊔ ℓB₁) ⊔ ℓC₁, ((ℓA₁ ⊔ ℓB₁) ⊔ ℓC₁) ⊔ (ℓA₁ ⊔ (ℓA₂ ⊔ (ℓB₁ ⊔ (ℓB₂ ⊔ (ℓC₁ ⊔ ℓC₂))))),
