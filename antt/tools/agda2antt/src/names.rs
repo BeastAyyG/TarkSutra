@@ -152,6 +152,39 @@ pub fn sanitize_binder(raw: &str) -> String {
     name_part(&dashed.chars().enumerate().map(inside).collect::<String>())
 }
 
+/// The stem of the file a name is written to, where the name itself cannot be one on Windows:
+/// a reserved device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, in any case, with or without
+/// an extension) takes a trailing underscore, so a module 'Con' is the file 'Con_.antt' and
+/// the module other files name 'Con_'; a character no Windows file name may hold is spelled
+/// out or dashed ('*' as '-star', as the cubical port spells 'pushout_iso-star', the rest as
+/// '-'), and a trailing space or dot, which Windows drops, is dropped here too. Only names
+/// that become files or parts of a module's name go through this: an identifier keeps its
+/// spelling, and its override lies under the stem ('pushoutIso*' would be
+/// 'pushoutIso-star.antt' where no SPELLINGS row renames it first).
+pub fn file_stem(name: &str) -> String {
+    let mut stem = String::new();
+    for c in name.chars() {
+        match c {
+            '*' => stem.push_str("-star"),
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' => stem.push('-'),
+            c => stem.push(c),
+        }
+    }
+    while stem.ends_with([' ', '.']) {
+        stem.pop();
+    }
+    let head = stem.split('.').next().unwrap_or(&stem);
+    let reserved = matches!(
+        head.to_ascii_uppercase().as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+    ) || matches!(head.as_bytes(), [b'C' | b'c', b'O' | b'o', b'M' | b'm', b'1'..=b'9'])
+        || matches!(head.as_bytes(), [b'L' | b'l', b'P' | b'p', b'T' | b't', b'1'..=b'9']);
+    if reserved {
+        stem.push('_');
+    }
+    stem
+}
+
 /// How a port spells names and parts of modules' names that it does not spell as the converter would (the port's SPELLINGS.tsv).
 #[derive(Clone, Default)]
 pub struct Spellings(HashMap<String, String>);
@@ -186,7 +219,12 @@ impl Spellings {
     }
 
     pub fn module(&self, dotted: &str) -> String {
-        let parts: Vec<_> = dotted.split('.').map(|p| self.name(p.into())).collect();
+        // each part is a file or a folder under src/, so it is spelled as a file stem:
+        // a module 'Con' is 'Con_' in use lines and on disk alike
+        let parts: Vec<_> = dotted
+            .split('.')
+            .map(|p| file_stem(&self.name(p.into())))
+            .collect();
         parts.join(".")
     }
 }
@@ -435,7 +473,8 @@ impl Names {
             let base = sanitize(&base);
             let local = free(base.clone(), ours);
             let first = segs.first().copied().unwrap_or_default();
-            let holder = self.spellings.name_in(&module, sanitize(first));
+            // a named module that becomes an antt module is a file too, so its name is a file stem
+            let holder = file_stem(&self.spellings.name_in(&module, sanitize(first)));
             let mut inner = (inner && !RESERVED.contains(&first))
                 .then(|| holder.clone())
                 .filter(|named| !named.contains([HOLE, '/', '\\', '*', '?', '<', '>', '|', ':']))
@@ -601,8 +640,8 @@ impl Names {
         for seg in module.split('.') {
             // a segment is one path component under src/, never a path of its own
             assert!(
-                !seg.is_empty() && seg != ".." && !seg.contains(['/', '\\']),
-                "module segment {seg:?} of {module} is not a file name"
+                !seg.is_empty() && seg == file_stem(seg),
+                "module segment {seg:?} of {module} is not a file name Windows can check out"
             );
             p.push(seg);
         }
@@ -651,6 +690,28 @@ mod tests {
         assert_eq!(table.name_in("A.B", "join".into()), "Join");
         assert_eq!(table.name_in("A.C", "join".into()), "join");
         assert!(Spellings::read("no tab\n").is_err());
+    }
+
+    #[test]
+    fn a_file_stem_is_one_windows_can_check_out() {
+        // the names the cubical and mathlib ports already carry
+        assert_eq!(file_stem("Con"), "Con_");
+        assert_eq!(file_stem("pushout_iso-star"), "pushout_iso-star");
+        assert_eq!(file_stem("pushoutIso*"), "pushoutIso-star");
+        // reserved in any case, with or without an extension; COM0 and COM10 are not reserved
+        for name in ["con", "CON", "Prn", "aux", "NUL", "com1", "LPT9", "Con.antt"] {
+            assert_eq!(file_stem(name), format!("{name}_"), "{name}");
+        }
+        for name in ["Con_", "Concrete", "com0", "COM10", "auxiliary", "Hits", "S1"] {
+            assert_eq!(file_stem(name), name, "{name}");
+        }
+        // characters no Windows file name may hold, and a trailing space or dot
+        assert_eq!(file_stem("a<b>c:d\"e/f\\g|h?i"), "a-b-c-d-e-f-g-h-i");
+        assert_eq!(file_stem("name. "), "name");
+        // a module is spelled part by part, so use lines and files agree
+        let table = Spellings::read("HITs\tHits\n").unwrap();
+        assert_eq!(table.module("Cubical.HITs.Con"), "Cubical.Hits.Con_");
+        assert_eq!(table.module("Cubical.Hits.S1"), "Cubical.Hits.S1");
     }
 
     #[test]

@@ -160,7 +160,7 @@ fn key<'a>(n: &'a Named, modules: &BTreeSet<&str>) -> (String, &'a str) {
 
 fn read(em: &Emitter<'_>, (folder, name): &(String, &str)) -> Option<String> {
     let folder = em.overrides.as_ref()?.join(folder);
-    super::read_override(&folder.join(format!("{name}.antt")))
+    super::read_override(&folder.join(format!("{}.antt", crate::names::file_stem(name))))
 }
 
 fn drops(text: &str) -> impl Iterator<Item = &str> {

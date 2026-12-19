@@ -276,7 +276,7 @@ impl Names {
             n.module_ids.insert(m.name.clone(), n.modules.len() as u32);
             let own = match m.name.as_str() { "TrOmega" => "Solve.Omega", "TrRing" => "Solve.Ring", "TrLin" => "Solve.Linear", "TrField" => "Solve.Field", "TrLogic" => "Solve.Logic", "TrInt" => "Solve.Int", "TrAbel" => "Solve.Abel", "TrShut" => "Solve.Shut", "TrNeeds" => "Solve.Needs", "LinkReal" => "LinkLaws.Real", "LinkField" => "LinkLaws.Field", "TrComplex" => "Solve.Complex", "TrOv" => "Solve.Overrides", "TrNote" => "Solve.Notation", _ => "" };
             if !own.is_empty() { n.modules.push(own.into()); continue }
-            let mut c: Vec<String> = components(&m.name).iter().map(|x| { let x = clean(x); if matches!(x.as_str(), "Lib" | "Root" | "Prim" | "ml" | "std" | "native") || n.keywords.contains(x.as_str()) { x + "'" } else { x } }).collect();
+            let mut c: Vec<String> = components(&m.name).iter().map(|x| { let x = clean(x); if matches!(x.as_str(), "Lib" | "Root" | "Prim" | "ml" | "std" | "native") || n.keywords.contains(x.as_str()) { x + "'" } else { file_part(x) } }).collect();
             if c[0] == "Base" || c[0] == "Check" { c[0].push('\'') }
             if parents.contains(&m.name) { c.push("Root".into()) }
             n.modules.push(c.join("."));
@@ -553,3 +553,30 @@ pub fn plain_fields(structure: Name) -> Vec<String> {
 }
 pub fn field(structure: Name, i: usize) -> String { fields(structure).swap_remove(i) }
 pub fn module_of(i: ItemId) -> String { let m = decl(level::item_const(i).0).module; format!("ml.{}", crate::table::client_module(m, names().module_at(m))) }
+
+/// A part of a module's name is a file or a folder, so a part Windows reserves for a device
+/// (CON, PRN, AUX, NUL, COM1-9, LPT1-9, in any case) takes a trailing underscore: the
+/// library's 'Names.Con_' is that rule, and regeneration must not bring 'Con.antt' back.
+fn file_part(x: String) -> String {
+    let head = x.split('.').next().unwrap_or(&x);
+    let reserved = matches!(head.to_ascii_uppercase().as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(head.as_bytes(), [b'C' | b'c', b'O' | b'o', b'M' | b'm', b'1'..=b'9'])
+        || matches!(head.as_bytes(), [b'L' | b'l', b'P' | b'p', b'T' | b't', b'1'..=b'9']);
+    if reserved { format!("{x}_") } else { x }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_part;
+
+    #[test]
+    fn a_reserved_module_part_takes_an_underscore() {
+        assert_eq!(file_part("Con".into()), "Con_");
+        assert_eq!(file_part("con".into()), "con_");
+        assert_eq!(file_part("COM1".into()), "COM1_");
+        assert_eq!(file_part("lpt9".into()), "lpt9_");
+        for name in ["Con_", "Concrete", "COM10", "Stream", "Basic"] {
+            assert_eq!(file_part(name.into()), name, "{name}");
+        }
+    }
+}

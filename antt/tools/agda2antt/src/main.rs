@@ -1273,7 +1273,7 @@ fn emit(
     let overridden = |q: &syntax::QName| {
         let (path, last) = q.text.rsplit_once('.').unwrap_or(("", &q.text));
         let module = spellings.module(path.split("._").next().unwrap_or(path));
-        let file = format!("{}.antt", spellings.name_in(&module, last.into()));
+        let file = format!("{}.antt", names::file_stem(&spellings.name_in(&module, last.into())));
         overrides.join(module).join(file).is_file()
     };
     let passed = passed::apply(&mut lib, &overridden);

@@ -723,7 +723,7 @@ fn has_override(em: &Emitter<'_>, q: &QName) -> bool {
     em.overrides.as_ref().is_some_and(|dir| {
         em.names.get(q).is_some_and(|n| {
             dir.join(em.names.found_in(&n.module))
-                .join(format!("{}.antt", n.local))
+                .join(format!("{}.antt", crate::names::file_stem(&n.local)))
                 .is_file()
         })
     })
