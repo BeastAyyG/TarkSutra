@@ -1,6 +1,24 @@
-# Rattle
+# TarkSutra · तर्कसूत्र
 
-Research preview. Not maintained and not accepting contributions.
+**Logic. Proof. Systems.**
+तर्क और प्रमाण पर आधारित सिस्टम प्रोग्रामिंग।
+
+TarkSutra is an independent, experimental community continuation of [Anthropic's Rattle research preview](https://github.com/anthropics/rattle). It preserves the original language, compiler, AnTT proof assistant, formal x86 model and examples. It is not affiliated with or endorsed by Anthropic.
+
+The initial source includes the [Windows checkout fixes](https://github.com/anthropics/rattle/pull/49), including reserved device names with extensions. The compiler's existing `rattle` command, `.rt` files, build paths and semantics intentionally remain unchanged for compatibility. The TarkSutra name identifies this project, not a claim of a new compiler.
+
+## Start here
+
+- [Build the Rattle-compatible compiler](rattle/README.md#building-from-source)
+- [Language guide](rattle/docs/GUIDE.md) · [AnTT primer](antt/docs/primer.md) · [Processor model](x86-model/README.md)
+- [Contributing and status](CONTRIBUTING.md)
+- Run `python3 tools/check_windows_paths.py` for a tracked-path check. See the Actions tab for the generator and Windows checkout smoke checks.
+
+The original compiler targets **x86-64 Linux**; a Windows-compatible checkout does not establish a native Windows compiler. On Windows, use Linux or WSL2 for the original build instructions. The upstream bootstrap needs roughly 32 GiB RAM, 12 cores and four to six hours. No full bootstrap or security audit has been completed for this initial TarkSutra revision.
+
+## Original Rattle research overview
+
+The heading and introductory sections were modified for TarkSutra. The following overview is retained from the original project to document its design. Upstream claims and benchmark figures are not new TarkSutra measurements.
 
 > [!WARNING]
 > Rattle is not security audited, so it should not be used for deployment or verification of untrusted or malicious code.
