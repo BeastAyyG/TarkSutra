@@ -1573,7 +1573,10 @@ fn override_edges(
     }
     for (i, local) in locals.iter().enumerate() {
         let Some(local) = local else { continue };
-        let Some(text) = read_override(&dir.join(module).join(format!("{}.antt", crate::names::file_stem(local)))) else {
+        let Some(text) = read_override(
+            &dir.join(module)
+                .join(format!("{}.antt", crate::names::file_stem(local))),
+        ) else {
             continue;
         };
         let words = words_cited(&text);
@@ -1839,9 +1842,11 @@ pub fn ordered_units(em: &Emitter<'_>, module: &str) -> Vec<(QName, bool)> {
         // equations (unlift::plan_infinitary); not where it has a hand-written override
         if members.len() == 1
             && !em.overrides.as_ref().is_some_and(|dir| {
-                em.names
-                    .get(&members[0])
-                    .is_some_and(|n| dir.join(module).join(format!("{}.antt", crate::names::file_stem(&n.local))).is_file())
+                em.names.get(&members[0]).is_some_and(|n| {
+                    dir.join(module)
+                        .join(format!("{}.antt", crate::names::file_stem(&n.local)))
+                        .is_file()
+                })
             })
             && let Some(plan) = unlift::plan_infinitary(em, &members[0], &locals)
         {
@@ -1860,9 +1865,11 @@ pub fn ordered_units(em: &Emitter<'_>, module: &str) -> Vec<(QName, bool)> {
         // was written against
         if let Some(dir) = &em.overrides
             && members.iter().any(|q| {
-                em.names
-                    .get(q)
-                    .is_some_and(|n| dir.join(module).join(format!("{}.antt", crate::names::file_stem(&n.local))).is_file())
+                em.names.get(q).is_some_and(|n| {
+                    dir.join(module)
+                        .join(format!("{}.antt", crate::names::file_stem(&n.local)))
+                        .is_file()
+                })
             })
         {
             let why = "a member of this cycle has a hand-written override".to_string();

@@ -177,8 +177,13 @@ pub fn file_stem(name: &str) -> String {
     let reserved = matches!(
         head.to_ascii_uppercase().as_str(),
         "CON" | "PRN" | "AUX" | "NUL"
-    ) || matches!(head.as_bytes(), [b'C' | b'c', b'O' | b'o', b'M' | b'm', b'1'..=b'9'])
-        || matches!(head.as_bytes(), [b'L' | b'l', b'P' | b'p', b'T' | b't', b'1'..=b'9']);
+    ) || matches!(
+        head.as_bytes(),
+        [b'C' | b'c', b'O' | b'o', b'M' | b'm', b'1'..=b'9']
+    ) || matches!(
+        head.as_bytes(),
+        [b'L' | b'l', b'P' | b'p', b'T' | b't', b'1'..=b'9']
+    );
     if reserved {
         let end_of_head = head.len();
         stem.insert(end_of_head, '_');
@@ -715,7 +720,15 @@ mod tests {
             assert_eq!(file_stem(name), expected, "{name}");
             assert_eq!(file_stem(expected), expected, "{expected}");
         }
-        for name in ["Con_", "Concrete", "com0", "COM10", "auxiliary", "Hits", "S1"] {
+        for name in [
+            "Con_",
+            "Concrete",
+            "com0",
+            "COM10",
+            "auxiliary",
+            "Hits",
+            "S1",
+        ] {
             assert_eq!(file_stem(name), name, "{name}");
         }
         // characters no Windows file name may hold, and a trailing space or dot
