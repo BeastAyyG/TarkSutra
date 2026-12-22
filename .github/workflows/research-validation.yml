@@ -1,0 +1,139 @@
+name: Research parity validation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/research-validation.yml']
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Which evidence suite to run'
+        required: true
+        type: choice
+        default: antt
+        options: [antt, rattle, all]
+  workflow_run:
+    workflows: ['Linux preview release']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: research-validation-${{ github.event_name }}-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  antt-landing:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.suite != 'rattle')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      DEVLOOP_TEST_POOL: "2"
+      RUST_TEST_THREADS: "1"
+      FMT_CHECK: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Record available resources and pinned Rust toolchain
+        working-directory: antt
+        run: |
+          git rev-parse HEAD
+          nproc
+          free -h
+          df -h .
+          rustc --version
+      - name: Run the original AnTT landing gate with bounded Cargo concurrency
+        working-directory: antt
+        run: |
+          # The upstream gate launches independent Cargo lanes. Serialize Cargo
+          # invocations on a small runner; retain every upstream gate step.
+          export TARKSUTRA_REAL_CARGO="$(command -v cargo)"
+          export TARKSUTRA_CARGO_LOCK="$RUNNER_TEMP/tarksutra-cargo.lock"
+          mkdir -p "$RUNNER_TEMP/cargo-serial"
+          cat >"$RUNNER_TEMP/cargo-serial/cargo" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec flock "$TARKSUTRA_CARGO_LOCK" "$TARKSUTRA_REAL_CARGO" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/cargo-serial/cargo"
+          export PATH="$RUNNER_TEMP/cargo-serial:$PATH"
+          export DEVLOOP_TARGET_DIR="$RUNNER_TEMP/antt-landing"
+          ./devloop.sh --landing
+  antt-workspace-unit:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.suite != 'rattle')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Test all Rust workspace library targets
+        working-directory: antt
+        run: |
+          rustc --version
+          cargo test --locked --workspace --lib -j 2 -- --test-threads=2
+  windows-antt-host:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.suite != 'rattle')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Diagnose native Windows host compilation (experimental)
+        shell: pwsh
+        working-directory: antt
+        run: |
+          git config --get core.symlinks
+          rustc --version --verbose
+          cargo check --locked -p antt -p antt-core -j 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  rattle-validation:
+    if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.suite != 'antt')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [source-tests-and-logic, compiler-proofs]
+    env:
+      TAG: v0.1.0-preview.1
+      COMPILER_SHA256: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: v0.1.0-preview.1
+          persist-credentials: false
+      - name: Install exact compiler released from the source build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/tarksutra-release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/tarksutra-release" --pattern 'tarksutra-linux-x86_64.tar.gz' --pattern SHA256SUMS
+          (
+            cd "$RUNNER_TEMP/tarksutra-release"
+            sha256sum -c SHA256SUMS
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER_SHA256" tarksutra-linux-x86_64/rattle | sha256sum -c -
+          )
+          mkdir -p rattle/build
+          install -m 755 "$RUNNER_TEMP/tarksutra-release/tarksutra-linux-x86_64/rattle" rattle/build/rattle
+          git rev-parse HEAD
+          nproc
+          free -h
+          df -h .
+          rattle/build/rattle --help
+      - name: Run original source tests and logic, library and example proofs
+        if: matrix.suite == 'source-tests-and-logic'
+        working-directory: rattle
+        run: bazel test --define checked=off --jobs=2 --test_output=errors //...
+      - name: Run original compiler proof and verdict suite
+        if: matrix.suite == 'compiler-proofs'
+        working-directory: rattle
+        run: bazel test --jobs=2 --test_output=errors //compiler:proved //compiler:verdicts
