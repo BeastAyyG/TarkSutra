@@ -11,6 +11,9 @@ on:
       - 'antt/crates/antt-formats/**'
       - 'antt/crates/antt-tree/**'
       - '.github/workflows/decoder-hardening.yml'
+concurrency:
+  group: decoder-hardening-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 defaults:
