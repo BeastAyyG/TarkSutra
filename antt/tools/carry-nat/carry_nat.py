@@ -15,6 +15,15 @@ import os
 import re
 import sys
 
+# Modified by TarkSutra: reject ambiguous CLI input before reading/writing generated files.
+# Based on upstream PR #1602 (adityajai119); also reject single-dash options and repeated --check.
+args = sys.argv[1:]
+check = "--check" in args
+roots = [a for a in args if a != "--check"]
+if args.count("--check") > 1 or len(roots) > 1 or any(a.startswith("-") for a in roots):
+    sys.exit(__doc__)
+root = roots[0] if roots else "."
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.dont_write_bytecode = True  # nothing is written into the tree that holds this tool
 try:
@@ -22,10 +31,6 @@ try:
 except ImportError:  # run by its path
     from antt_lines import same_words, unbroken, write
 
-args = sys.argv[1:]
-check = "--check" in args
-args = [a for a in args if a != "--check"]
-root = args[0] if args else "."
 lines = unbroken(open(root + "/lib/src/Nat.antt", encoding="utf-8").read()).split("\n")
 
 # what the structure NatStr, the section of Laws.antt and the imports give a meaning to
