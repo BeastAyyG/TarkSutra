@@ -5740,6 +5740,7 @@ pub(crate) fn enter_tables(
     debug_assert_eq!(first, scope_globals.len(), "the two tables run in step");
     let iface = iface.into();
     let may_wait = may_wait(&iface, some_wait);
+    let takes = iface.takes?;
     let (globals, lists) = (iface.globals?, iface.names_rows);
     let count = globals.len();
     let gid = |at| row_id(at, count, &ahead, first);
@@ -6199,7 +6200,7 @@ pub(crate) fn enter_tables(
         let whole = made(block, &blocks)?;
         blocks.push([whole.outside().into(), whole.into()]);
     }
-    let exports = made((String::new(), iface.takes?, Vec::new()), &blocks)?.with_blocks(blocks);
+    let exports = made((String::new(), takes, Vec::new()), &blocks)?.with_blocks(blocks);
     table.table_made(&exports);
     Ok(if from_outside {
         // (of a block to which no `pub` row leads, not all was looked up)
