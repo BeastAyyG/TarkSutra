@@ -20,18 +20,50 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
-      - name: Reproduce original formatting failure and obtain exact canonical diff
+      - name: Run the original unchanged test directly and preserve its status
+        id: original
         run: |
           git rev-parse HEAD
           rustc --version
+          rc=0
+          cargo test --locked -j 2 -p antt --test fmt_clean -- --nocapture 2>&1 | tee "$RUNNER_TEMP/fmt-original.log" || rc=$?
+          echo "original_status=$rc" >> "$GITHUB_OUTPUT"
+          if [ "$rc" = 0 ]; then
+            echo 'Original test passes in isolation; do not edit source on this evidence.'
+          else
+            grep -F '1 library file(s) are not in' "$RUNNER_TEMP/fmt-original.log"
+            grep -F 'port/cubical/src/Cubical/Hits/Pushout/Properties.antt' "$RUNNER_TEMP/fmt-original.log"
+            echo 'Reproduced exact original failure.'
+          fi
+      - name: Capture actual formatter output via original test API
+        if: steps.original.outputs.original_status != '0'
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          original = Path("crates/antt/tests/fmt_clean.rs").read_text()
+          old = "Ok(_) => unformatted.push(name),"
+          new = '''Ok(out) => {
+              if name == "port/cubical/src/Cubical/Hits/Pushout/Properties.antt" {
+                  let destination = std::env::var("TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT").unwrap();
+                  std::fs::write(destination, out.as_bytes()).unwrap();
+              }
+              unformatted.push(name);
+          },'''
+          assert original.count(old) == 1
+          Path("crates/antt/tests/fmt_diagnostic.rs").write_text(original.replace(old, new))
+          PY
+          export TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT="$RUNNER_TEMP/canonical.antt"
+          rc=0
+          cargo test --locked -j 2 -p antt --test fmt_diagnostic -- --nocapture 2>&1 | tee "$RUNNER_TEMP/fmt-instrumented.log" || rc=$?
+          test "$rc" != 0
+          grep -F '1 library file(s) are not in' "$RUNNER_TEMP/fmt-instrumented.log"
+          test -s "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT"
           p=port/cubical/src/Cubical/Hits/Pushout/Properties.antt
-          cargo run --locked -j 2 -p antt -- fmt "$p"
-          git diff --exit-code -- "$p" && { echo 'Formatter produced no changes; cannot reproduce'; exit 1; } || true
+          cp "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT" "$p"
+          rm crates/antt/tests/fmt_diagnostic.rs
           test "$(git diff --name-only)" = "antt/$p"
           git diff --check
           git diff -- "$p"
-          cp "$p" "$RUNNER_TEMP/canonical.antt"
-          cargo run --locked -j 2 -p antt -- fmt "$p"
-          cmp "$p" "$RUNNER_TEMP/canonical.antt"
-      - name: Run unchanged canonical format regression
-        run: cargo test --locked -j 2 -p antt --test fmt_clean
+      - name: Run unchanged test after exact formatter output
+        if: steps.original.outputs.original_status != '0'
+        run: cargo test --locked -j 2 -p antt --test fmt_clean -- --nocapture
