@@ -1,0 +1,46 @@
+name: Full compiler bootstrap (experimental)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bootstrap.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tarksutra-bootstrap
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      JOBS: "2"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Record runner capacity and install pinned musl target
+        working-directory: antt
+        run: |
+          nproc
+          free -h
+          df -h .
+          grep -m1 -w avx2 /proc/cpuinfo >/dev/null
+          rustup target add x86_64-unknown-linux-musl
+          rustc --version
+          cargo --version
+      - name: Bootstrap stages 0 through 5 from source
+        working-directory: rattle
+        timeout-minutes: 330
+        run: ./bootstrap.sh
+      - name: Verify compiler command and compile and run sample
+        working-directory: rattle
+        timeout-minutes: 20
+        run: |
+          test -x build/rattle
+          sha256sum build/rattle
+          build/rattle --help
+          output="$(printf 'hello TarkSutra\n' | bazel run //tests/programs/cat)"
+          test "$output" = "hello TarkSutra"
+          printf '%s\n' "$output"
