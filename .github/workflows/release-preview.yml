@@ -1,0 +1,92 @@
+name: Linux preview release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-preview.yml']
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+concurrency:
+  group: tarksutra-preview-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.repository == 'BeastAyyG/TarkSutra'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    permissions:
+      contents: write
+    env:
+      JOBS: "2"
+      CARGO_BUILD_JOBS: "2"
+      TAG: v0.1.0-preview.1
+      EXPECTED_COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Prepare pinned toolchain
+        working-directory: antt
+        run: |
+          nproc
+          free -h
+          df -h .
+          grep -m1 -w avx2 /proc/cpuinfo >/dev/null
+          rustup target add x86_64-unknown-linux-musl
+          rustc --version
+          rustc --print sysroot
+          find "$(rustc --print sysroot)" -name COPYRIGHT-library.html -print -quit | grep .
+          # Read the pinned Rust build configuration, never execute it.
+          curl --fail --silent --show-error --location --retry 3 https://raw.githubusercontent.com/rust-lang/rust/d453bdd8f/src/ci/docker/scripts/musl.sh -o "$RUNNER_TEMP/rust-musl.sh"
+          grep -Fx "MUSL=musl-1.2.5" "$RUNNER_TEMP/rust-musl.sh"
+          curl --fail --silent --show-error --location --retry 3 https://musl.libc.org/releases/musl-1.2.5.tar.gz -o "$RUNNER_TEMP/musl.tar.gz"
+          printf "%s  %s\n" a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 "$RUNNER_TEMP/musl.tar.gz" | sha256sum -c -
+          tar -xOzf "$RUNNER_TEMP/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$RUNNER_TEMP/musl-COPYRIGHT"
+          test -s "$RUNNER_TEMP/musl-COPYRIGHT"
+      - name: Bootstrap from source
+        working-directory: rattle
+        timeout-minutes: 330
+        run: ./bootstrap.sh
+      - name: Reproduce verified compiler and smoke-test
+        working-directory: rattle
+        timeout-minutes: 20
+        run: |
+          printf '%s  %s\n' "$EXPECTED_COMPILER_SHA" build/rattle | sha256sum -c -
+          build/rattle --help
+          output="$(printf 'hello TarkSutra\n' | bazel run //tests/programs/cat)"
+          test "$output" = "hello TarkSutra"
+          printf '%s\n' "$output"
+      - name: Check primer without cache (upstream PR 51)
+        working-directory: antt/docs/primer
+        run: |
+          ../../../rattle/build/cargo/release/antt check --no-cache src/Snippets.antt 2>&1 | tee "$RUNNER_TEMP/primer.log"
+          grep -F '97 declaration(s) admitted, 0 rejected, 0 with holes' "$RUNNER_TEMP/primer.log"
+          ! grep -F 'warning:' "$RUNNER_TEMP/primer.log"
+      - name: Package compiler with legal notices
+        run: |
+          sysroot="$(cd antt && rustc --print sysroot)"
+          python3 tools/package_preview.py --sysroot "$sysroot" --musl-notice "$RUNNER_TEMP/musl-COPYRIGHT" --output dist
+          cd dist
+          sha256sum -c SHA256SUMS
+          tar -tzf tarksutra-linux-x86_64.tar.gz | grep -Fx tarksutra-linux-x86_64/rattle
+          mkdir test-extraction
+          tar -xzf tarksutra-linux-x86_64.tar.gz -C test-extraction
+          test -x test-extraction/tarksutra-linux-x86_64/rattle
+          test-extraction/tarksutra-linux-x86_64/rattle --help
+      - name: Publish tested research prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it." >&2
+            exit 1
+          fi
+          gh release create "$TAG" dist/tarksutra-linux-x86_64.tar.gz dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "TarkSutra v0.1.0-preview.1 (Linux x86-64)" \
+            --notes-file docs/PREVIEW-RELEASE.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets

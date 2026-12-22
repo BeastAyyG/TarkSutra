@@ -14,7 +14,10 @@ The initial source includes the [Windows checkout fixes](https://github.com/anth
 - [Contributing and status](CONTRIBUTING.md)
 - Run `python3 tools/check_windows_paths.py` for a tracked-path check. See the Actions tab for the generator and Windows checkout smoke checks.
 
-The original compiler targets **x86-64 Linux**; a Windows-compatible checkout does not establish a native Windows compiler. On Windows, use Linux or WSL2 for the original build instructions. The upstream bootstrap needs roughly 32 GiB RAM, 12 cores and four to six hours. No full bootstrap or security audit has been completed for this initial TarkSutra revision.
+The original compiler targets **x86-64 Linux**; a Windows-compatible checkout does not establish a native Windows compiler. On Windows, use Linux or WSL2 for the original build instructions. The upstream bootstrap recommends 32 GiB RAM and takes roughly four to six hours on 12 cores. Our [full source bootstrap](https://github.com/BeastAyyG/TarkSutra/actions/runs/51047315984) completed on a standard free Linux runner on 2026-12-22: all six stages passed, stages 4 and 5 matched byte for byte, and a compiled `cat` sample printed `hello TarkSutra`. This does not verify the compiler executable itself or establish security.
+
+- [Preview release instructions](docs/PREVIEW-RELEASE.md) · [GitHub releases](https://github.com/BeastAyyG/TarkSutra/releases)
+- [Windows roadmap and upstream PR triage](docs/PORTABILITY-RESEARCH.md)
 
 ## Original Rattle research overview
 

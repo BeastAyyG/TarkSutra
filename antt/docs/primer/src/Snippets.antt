@@ -1,5 +1,6 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
+-- Modified by TarkSutra: remove unused imports (upstream #51; original report #8/#14 by YourWisemaker).
 -- Snippets.antt: the small examples of docs/primer.md, each under the tag the primer's test looks for.
 from std.Bool use Bool, false, true
 from std.HLevel use Π_prop
@@ -8,7 +9,7 @@ from std.List use List, [], ◌∷◌
 from std.Logic use ◌↔◌, ◌⊎◌
 from std.Nat use add_assoc, suc, suc-le-suc_iff, zero, zero-add, ℕ, ◌+◌, ◌≤◌
 from std.Option use Option, none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, ◌≡◌
 -- (§4.8: a second line for a module already imported)
 from std.Path use subst₂
 
