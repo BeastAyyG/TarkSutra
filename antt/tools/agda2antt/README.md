@@ -201,7 +201,7 @@ of all). Those declarations are the **residue**, repaired by hand through overri
 Everything else under `src/` was generated. `regen.sh` writes a new tree into its work directory and leaves `src/` alone.
 `port/cubical/SPELLINGS.tsv` has a row for each name, and each part of a module's name, that the port spells otherwise than
 the converter would: the converter's spelling (behind its module's name as the port spells it, if the row is for that module alone), a tab, the port's. `emit` reads the file that lies beside `overrides/`. Hand repairs go in
-`port/cubical/overrides/<Dotted.Module>/<name>.antt`, both as the port spells them, except that a name Windows cannot check out as a file is spelled as a file stem (`names::file_stem`): a reserved device name takes a trailing underscore (`Con` is `Con_.antt`, and a module part `Con` is `Con_` in `use` lines and on disk alike), and `*` is `-star`: the complete replacement text of one
+`port/cubical/overrides/<Dotted.Module>/<name>.antt`, both as the port spells them, except that a name Windows cannot check out as a file is spelled as a file stem (`names::file_stem`): a reserved device name takes an underscore before the first dot (or at the end) (`Con.antt` becomes `Con_.antt`, and a module part `Con` is `Con_` in `use` lines and on disk alike), and `*` is `-star`: the complete replacement text of one
 declaration (signature and body, plus private helpers), spliced as written (its `use` lines
 lifted out, the blank line after them dropped) in place of the
 generated declaration. The folder and the `use` lines name modules as other files write them, `F.S` and `F`, never `F.Defs`.

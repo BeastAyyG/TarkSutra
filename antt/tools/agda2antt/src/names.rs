@@ -154,7 +154,7 @@ pub fn sanitize_binder(raw: &str) -> String {
 
 /// The stem of the file a name is written to, where the name itself cannot be one on Windows:
 /// a reserved device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, in any case, with or without
-/// an extension) takes a trailing underscore, so a module 'Con' is the file 'Con_.antt' and
+/// an extension) takes an underscore before the first dot (or at the end), so a module 'Con' is the file 'Con_.antt' and
 /// the module other files name 'Con_'; a character no Windows file name may hold is spelled
 /// out or dashed ('*' as '-star', as the cubical port spells 'pushout_iso-star', the rest as
 /// '-'), and a trailing space or dot, which Windows drops, is dropped here too. Only names
@@ -180,7 +180,8 @@ pub fn file_stem(name: &str) -> String {
     ) || matches!(head.as_bytes(), [b'C' | b'c', b'O' | b'o', b'M' | b'm', b'1'..=b'9'])
         || matches!(head.as_bytes(), [b'L' | b'l', b'P' | b'p', b'T' | b't', b'1'..=b'9']);
     if reserved {
-        stem.push('_');
+        let end_of_head = head.len();
+        stem.insert(end_of_head, '_');
     }
     stem
 }
@@ -699,8 +700,20 @@ mod tests {
         assert_eq!(file_stem("pushout_iso-star"), "pushout_iso-star");
         assert_eq!(file_stem("pushoutIso*"), "pushoutIso-star");
         // reserved in any case, with or without an extension; COM0 and COM10 are not reserved
-        for name in ["con", "CON", "Prn", "aux", "NUL", "com1", "LPT9", "Con.antt"] {
+        for name in ["con", "CON", "Prn", "aux", "NUL", "com1", "LPT9"] {
             assert_eq!(file_stem(name), format!("{name}_"), "{name}");
+        }
+        for (name, expected) in [
+            ("Con.antt", "Con_.antt"),
+            ("NUL.tar.gz", "NUL_.tar.gz"),
+            ("com1.ANTT", "com1_.ANTT"),
+            ("LpT9.foo.bar", "LpT9_.foo.bar"),
+            ("COM10.antt", "COM10.antt"),
+            ("Con_.antt", "Con_.antt"),
+            ("file.CON", "file.CON"),
+        ] {
+            assert_eq!(file_stem(name), expected, "{name}");
+            assert_eq!(file_stem(expected), expected, "{expected}");
         }
         for name in ["Con_", "Concrete", "com0", "COM10", "auxiliary", "Hits", "S1"] {
             assert_eq!(file_stem(name), name, "{name}");

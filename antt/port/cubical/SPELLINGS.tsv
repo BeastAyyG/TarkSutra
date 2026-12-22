@@ -1,4 +1,4 @@
-# What tools/agda2antt would write, a tab, what this port writes. A spelling that becomes a file or a module part must be one Windows can check out: no reserved device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9) without a trailing underscore, and no character a Windows file name may not hold, * spelled -star as in pushout_iso-star below; agda2antt enforces both where names become files.
+# What tools/agda2antt would write, a tab, what this port writes. A spelling that becomes a file or a module part must be one Windows can check out: no reserved device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9) without an underscore before the first dot (or at the end), and no character a Windows file name may not hold, * spelled -star as in pushout_iso-star below; agda2antt enforces both where names become files.
 +-assoc	+_assoc
 +-comm	+_comm
 +Assoc	+_assoc

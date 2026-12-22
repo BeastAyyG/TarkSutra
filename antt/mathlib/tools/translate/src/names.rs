@@ -310,14 +310,18 @@ pub fn field(structure: Name, i: usize) -> String { fields(structure).swap_remov
 pub fn module_of(i: ItemId) -> String { format!("ml.{}", names().module_at(decl(level::item_const(i).0).module)) }
 
 /// A part of a module's name is a file or a folder, so a part Windows reserves for a device
-/// (CON, PRN, AUX, NUL, COM1-9, LPT1-9, in any case) takes a trailing underscore: the
+/// (CON, PRN, AUX, NUL, COM1-9, LPT1-9, in any case) takes an underscore before the first dot (or at the end): the
 /// library's 'Names.Con_' is that rule, and regeneration must not bring 'Con.antt' back.
-fn file_part(x: String) -> String {
+fn file_part(mut x: String) -> String {
     let head = x.split('.').next().unwrap_or(&x);
     let reserved = matches!(head.to_ascii_uppercase().as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || matches!(head.as_bytes(), [b'C' | b'c', b'O' | b'o', b'M' | b'm', b'1'..=b'9'])
         || matches!(head.as_bytes(), [b'L' | b'l', b'P' | b'p', b'T' | b't', b'1'..=b'9']);
-    if reserved { format!("{x}_") } else { x }
+    if reserved {
+        let end_of_head = head.len();
+        x.insert(end_of_head, '_');
+    }
+    x
 }
 
 #[cfg(test)]
@@ -330,6 +334,18 @@ mod tests {
         assert_eq!(file_part("con".into()), "con_");
         assert_eq!(file_part("COM1".into()), "COM1_");
         assert_eq!(file_part("lpt9".into()), "lpt9_");
+        for (name, expected) in [
+            ("Con.antt", "Con_.antt"),
+            ("NUL.tar.gz", "NUL_.tar.gz"),
+            ("com1.ANTT", "com1_.ANTT"),
+            ("LpT9.foo.bar", "LpT9_.foo.bar"),
+            ("COM10.antt", "COM10.antt"),
+            ("Con_.antt", "Con_.antt"),
+            ("file.CON", "file.CON"),
+        ] {
+            assert_eq!(file_part(name.into()), expected, "{name}");
+            assert_eq!(file_part(expected.into()), expected, "{expected}");
+        }
         for name in ["Con_", "Concrete", "COM10", "Stream", "Basic"] {
             assert_eq!(file_part(name.into()), name, "{name}");
         }
