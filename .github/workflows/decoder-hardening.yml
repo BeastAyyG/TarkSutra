@@ -1,0 +1,66 @@
+name: AnTT decoder hardening
+on:
+  pull_request:
+    paths:
+      - 'antt/crates/antt-formats/**'
+      - 'antt/crates/antt-tree/**'
+      - '.github/workflows/decoder-hardening.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'antt/crates/antt-formats/**'
+      - 'antt/crates/antt-tree/**'
+      - '.github/workflows/decoder-hardening.yml'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  decoder-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Prove the new tests fail against the old decoder
+        if: github.event_name == 'pull_request' && github.head_ref == 'review/antt-decode-hardening' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          paths=(antt/crates/antt-formats/src/rows.rs antt/crates/antt-tree/src/bytes.rs)
+          trap 'git restore --source=HEAD -- "${paths[@]}"' EXIT
+          for path in "${paths[@]}"; do
+            git show "$BASE_SHA:$path" > "$path"
+          done
+          (
+            cd antt
+            set +e
+            cargo test --locked -p antt-formats --test rows -j 2 2>&1 | tee "$RUNNER_TEMP/old-rows.log"
+            rows_status=${PIPESTATUS[0]}
+            cargo test --locked -p antt-tree --test tree a_bool_is_only_zero_or_one -j 2 2>&1 | tee "$RUNNER_TEMP/old-tree.log"
+            bool_status=${PIPESTATUS[0]}
+            set -e
+            test "$rows_status" -ne 0
+            test "$bool_status" -ne 0
+            grep -F 'test result: FAILED' "$RUNNER_TEMP/old-rows.log"
+            grep -F 'test result: FAILED' "$RUNNER_TEMP/old-tree.log"
+            grep -F 'explicit_invalid_takes_is_refused' "$RUNNER_TEMP/old-rows.log"
+            grep -F 'a_bool_is_only_zero_or_one' "$RUNNER_TEMP/old-tree.log"
+          )
+      - name: Verify both decoder crates and format checks
+        working-directory: antt
+        run: |
+          cargo fmt -p antt-formats -p antt-tree -- --check
+          cargo test --locked -p antt-formats -p antt-tree -j 2 -- --test-threads=2
+      - name: Verify callers still compile
+        working-directory: antt
+        run: cargo check --locked --workspace -j 2
+      - name: Check command-line interface integration
+        working-directory: antt
+        run: cargo test --locked -p antt --test cli_interface -j 2 -- --test-threads=1

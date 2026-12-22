@@ -1,5 +1,6 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
+// Modified for TarkSutra; adapted from minchopa (anthropics/rattle#1623).
 
 //! Trees as a host builds them: their bytes, their keys, and the order of a walk.
 
@@ -103,6 +104,16 @@ fn parts_come_first_whatever_their_numbers() {
         met.push(t);
     });
     assert_eq!(met.len(), tree.tms());
+}
+
+#[test]
+fn a_bool_is_only_zero_or_one() {
+    assert_eq!(bool::take(&mut &[0u8][..]), Some(false));
+    assert_eq!(bool::take(&mut &[1u8][..]), Some(true));
+    for byte in 2..=u8::MAX {
+        assert_eq!(bool::take(&mut &[byte][..]), None, "{byte}");
+    }
+    assert_eq!(<Option<u8> as Bytes>::take(&mut &[2u8, 0][..]), None);
 }
 
 #[test]
