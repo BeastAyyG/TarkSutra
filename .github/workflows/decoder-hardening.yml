@@ -43,7 +43,7 @@ jobs:
             set +e
             cargo test --locked -p antt-formats --test rows -j 2 2>&1 | tee "$RUNNER_TEMP/old-rows.log"
             rows_status=${PIPESTATUS[0]}
-            cargo test --locked -p antt-tree --test tree a_bool_is_only_zero_or_one -j 2 2>&1 | tee "$RUNNER_TEMP/old-tree.log"
+            cargo test --locked -p antt-tree --test antt_tree_tree a_bool_is_only_zero_or_one -j 2 2>&1 | tee "$RUNNER_TEMP/old-tree.log"
             bool_status=${PIPESTATUS[0]}
             set -e
             test "$rows_status" -ne 0
