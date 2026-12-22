@@ -116,7 +116,10 @@ fn a_bool_is_only_zero_or_one() {
     assert_eq!(<Option<u8> as Bytes>::take(&mut &[2u8, 0][..]), None);
     assert_eq!(bool::take(&mut &[][..]), None);
     assert_eq!(<Option<u8> as Bytes>::take(&mut &[0u8][..]), Some(None));
-    assert_eq!(<Option<u8> as Bytes>::take(&mut &[1u8, 7][..]), Some(Some(7)));
+    assert_eq!(
+        <Option<u8> as Bytes>::take(&mut &[1u8, 7][..]),
+        Some(Some(7))
+    );
     assert_eq!(<Option<u8> as Bytes>::take(&mut &[1u8][..]), None);
 }
 
