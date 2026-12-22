@@ -1,0 +1,37 @@
+name: Canonical AnTT format diagnostic
+on:
+  push:
+    branches: ['diagnostics/canonical-antt-format']
+    paths: ['.github/workflows/canonical-antt-format-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: antt
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Reproduce original formatting failure and obtain exact canonical diff
+        run: |
+          git rev-parse HEAD
+          rustc --version
+          p=port/cubical/src/Cubical/Hits/Pushout/Properties.antt
+          cargo run --locked -j 2 -p antt -- fmt "$p"
+          git diff --exit-code -- "$p" && { echo 'Formatter produced no changes; cannot reproduce'; exit 1; } || true
+          test "$(git diff --name-only)" = "antt/$p"
+          git diff --check
+          git diff -- "$p"
+          cp "$p" "$RUNNER_TEMP/canonical.antt"
+          cargo run --locked -j 2 -p antt -- fmt "$p"
+          cmp "$p" "$RUNNER_TEMP/canonical.antt"
+      - name: Run unchanged canonical format regression
+        run: cargo test --locked -j 2 -p antt --test fmt_clean
