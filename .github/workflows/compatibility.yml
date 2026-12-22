@@ -16,6 +16,8 @@ jobs:
           persist-credentials: false
       - name: Check tracked paths
         run: python3 tools/check_windows_paths.py
+      - name: Check carry-nat argument safety
+        run: python3 antt/tools/carry-nat/test_arguments.py
       - name: Test generator crates
         working-directory: antt
         run: |
