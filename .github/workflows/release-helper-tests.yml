@@ -49,7 +49,17 @@ jobs:
         run: |
           used="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes)"
           echo "Active cache bytes: $used"
-          limit="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/storage-limit" --jq .max_cache_size_gb)"
+          if limit="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/storage-limit" --jq .max_cache_size_gb 2>"$RUNNER_TEMP/cache-limit.error")"; then
+            :
+          elif grep -Fxq 'gh: Please ensure your account has a valid payment method on file to access this service. (HTTP 402)' "$RUNNER_TEMP/cache-limit.error"; then
+            # GitHub documents custom limits as payment-method opt-in, and 10 GB is included.
+            # https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+            limit=10
+            echo "Exact no-payment-method response; documented default cap applies."
+          else
+            cat "$RUNNER_TEMP/cache-limit.error" >&2
+            exit 1
+          fi
           [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]
           (( limit > 0 && limit <= 10 && used + 536870912 < limit * 1000000000 && used + 536870912 < 9000000000 ))
           echo "Verified free cache cap $limit GB and active usage $used bytes."
