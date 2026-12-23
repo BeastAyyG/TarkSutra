@@ -7,6 +7,9 @@ on:
       - ".github/workflows/appendvec-native.yml"
 permissions:
   contents: read
+concurrency:
+  group: appendvec-native-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
   native:
     strategy:
@@ -19,7 +22,7 @@ jobs:
       run:
         working-directory: antt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - run: rustc -vV
       - run: cargo test --locked -p antt-appendvec -- --test-threads=2
       - run: cargo clippy --locked -p antt-appendvec --all-targets -- -D warnings
@@ -31,11 +34,7 @@ jobs:
       run:
         working-directory: antt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - run: rustup component add miri rust-src
       - run: bash crates/antt-appendvec/miri.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: genuine-appendvec-miri-record
-          path: antt/crates/antt-appendvec/miri-checked
-          if-no-files-found: error
+      - run: cat crates/antt-appendvec/miri-checked
