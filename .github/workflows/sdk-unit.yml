@@ -4,6 +4,7 @@ on:
     paths:
       - 'tools/tarksutra.py'
       - 'tools/test_tarksutra.py'
+      - 'tools/sdk_acceptance.py'
       - '.github/workflows/sdk-unit.yml'
 permissions:
   contents: read
@@ -15,4 +16,5 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+      - run: python3 -m py_compile tools/sdk_acceptance.py
       - run: python3 -m unittest discover -s tools -p test_tarksutra.py -v
