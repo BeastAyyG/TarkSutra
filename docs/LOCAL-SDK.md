@@ -1,0 +1,37 @@
+# TarkSutra project SDK (managed preview)
+
+The original compiler uses Bazel. This independent SDK adds a small, fail-closed project workflow without requiring developers to write Bazel files manually. The upstream external-project fixture and rule architecture are retained with Apache-2.0 attribution.
+
+**This draft pins the original preview build, not main or an arbitrary compiler.** Once v0.1.0-preview.1 publishes, follow the preview installation instructions in a separate dedicated toolchain checkout at `4a080c05bc9a72d5e3b1ca5336e931dd82165079` with the installed compiler matching the documented SHA-256. Install Python 3.11+ and Bazelisk as bazel. Linux x86-64 AVX2 and upstream build resources are required.
+
+From a checkout of this SDK branch:
+
+```sh
+SDK="$PWD/tools/tarksutra.py"
+TOOLCHAIN=/path/to/exact-preview-checkout
+cd /tmp
+python3 "$SDK" new example
+# Edit example/src/main.rt as desired.
+python3 "$SDK" check example --toolchain "$TOOLCHAIN" --output example-check
+python3 "$SDK" build example --toolchain "$TOOLCHAIN" --output example-build
+python3 "$SDK" run example --toolchain "$TOOLCHAIN" --output example-run
+```
+
+The output path must not exist and must be outside the project and dedicated toolchain. Each invocation creates a fresh private-in-scope Bazel root, generates an external module against the pinned toolchain, checks Bazel 9.3.1, and builds the fixed target with `checked=off` (actual proof-producing build, not `--unproved` or trusted released proof blobs). `check` does the same proof-producing build in this initial version; it is not a faster syntax checker. `run` executes only the artifact produced by that invocation. Use `--arg VALUE` to supply program arguments. Inspect the generated `report.json` and `program` in the output folder.
+
+Managed v1 intentionally accepts a single src/main.rt and exact TarkSutra.toml only. Generated build files are kept outside project source, and user-supplied build files, symlinks and alternate manifests are rejected. It is not a sandbox for malicious programs/projects/toolchains; it trusts the local environment and dependency sources. A successful report identifies a checked build, not a proof of the compiler executable nor security certification. Package resolution, multiple crates, lockfiles for dependency reproducibility, IDE integration, installer, native Windows and Hindi syntax are future scope. Raw legacy compiler commands remain unchanged.
+
+## Verification status
+
+The mocked dispatcher tests are not compiler or proof tests. Draft acceptance requires a real fresh build of the external project using the exact published compiler, run exit 0 and empty stdout, a proof-required well-typed but invalid contract fixture rejected, and reports inspected. Run `python3 -m unittest discover -s tools -p test_tarksutra.py -v` for SDK tests. No real proof build is launched before publication.
+
+The real positive/negative proof twin after publication is the following (then change only the function body from `{ x }` to `{ 0 }`; rejection must concern proof obligations, not parsing):
+
+```rust
+#[total]
+fn identity(x: u8) -> u8
+    ensures { result ≡ x }
+{ x }
+
+fn main() { let _ = identity(1); }
+```

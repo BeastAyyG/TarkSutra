@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import tarksutra as sdk
+
+
+class SDKTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="TarkSutra SDK ")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.project = self.root / "project with spaces"
+        self.toolchain = self.root / "tool chain"
+        self.toolchain.mkdir()
+        self.compiler = self.toolchain / "compiler"
+        self.compiler.write_bytes(b"test stub, not compiler")
+        self.calls = []
+        self.assertEqual(sdk.main(["new", str(self.project)]), 0)
+
+    def command(self, action, output="result"):
+        return [action, str(self.project), "--toolchain", str(self.toolchain),
+                "--output", str(self.root / output)]
+
+    def stub(self, argv, cwd, timeout, capture=False):
+        self.calls.append([str(x) for x in argv])
+        if "--version" in argv:
+            return b"bazel 9.3.1\n"
+        if "build" in argv:
+            root = Path(next(x.split("=", 1)[1] for x in argv if x.startswith("--output_user_root=")))
+            exe = root / "out/program"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"\x7fELFtest only")
+            exe.chmod(0o755)
+            (cwd / "bazel-bin").symlink_to(exe.parent, target_is_directory=True)
+        return None
+
+    def run_stubbed(self, action, effect=None, output="result"):
+        with patch.object(sdk, "validate_toolchain", return_value=self.compiler), \
+             patch.object(sdk.shutil, "which", return_value="/fake/bazel"), \
+             patch.object(sdk, "execute", side_effect=effect or self.stub):
+            return sdk.main(self.command(action, output))
+
+    def report(self, output="result"):
+        return json.loads((self.root / output / "report.json").read_text())
+
+    def test_cli_new_and_no_overwrite(self):
+        project = self.root / "from real CLI"
+        cli = Path(sdk.__file__)
+        command = [sys.executable, str(cli), "new", str(project)]
+        subprocess.run(command, check=True)
+        self.assertEqual((project / "src/main.rt").read_text(), sdk.STARTER)
+        self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+        self.assertEqual((project / "TarkSutra.toml").read_text(), sdk.MANIFEST)
+
+    def test_build_produces_fresh_artifact_and_report(self):
+        self.assertEqual(self.run_stubbed("build"), 0)
+        report = self.report()
+        self.assertEqual(report["status"], "passed")
+        self.assertIn("--define=checked=off", report["build_command"])
+        self.assertIn("--ignore_all_rc_files", report["build_command"])
+        self.assertEqual(report["binary_sha256"], sdk.sha(self.root / "result/program"))
+        ws = self.root / "result/workspace"
+        self.assertEqual((ws / "BUILD.bazel").read_text(), sdk.BUILD)
+        self.assertIn("proved = True", sdk.BUILD)
+        self.assertIn("axioms = []", sdk.BUILD)
+        self.assertIn('"'+ str(self.toolchain / "rattle") + '"', (ws / "MODULE.bazel").read_text())
+
+    def test_run_dispatches_exact_same_invocation_artifact(self):
+        self.assertEqual(self.run_stubbed("run"), 0)
+        self.assertIn([str(self.root / "result/program")], self.calls)
+        self.assertEqual(self.report()["run_exit_code"], 0)
+
+    def test_check_is_real_build_dispatch(self):
+        self.assertEqual(self.run_stubbed("check"), 0)
+        self.assertTrue(any("build" in call for call in self.calls))
+        self.assertFalse(any("--nobuild" in call for call in self.calls))
+
+    def test_modified_manifest_refused_before_bazel(self):
+        (self.project / "TarkSutra.toml").write_text("schema = 1\n")
+        self.assertEqual(self.run_stubbed("run"), 1)
+        self.assertFalse(self.calls)
+
+    def test_user_build_file_refused(self):
+        (self.project / "BUILD.bazel").write_text("proved = False")
+        self.assertEqual(self.run_stubbed("run"), 1)
+        self.assertFalse(self.calls)
+
+    def test_symlink_source_refused(self):
+        link = self.project / "src/main.rt"
+        link.unlink()
+        link.symlink_to(self.compiler)
+        self.assertEqual(self.run_stubbed("run"), 1)
+        self.assertFalse(self.calls)
+
+    def test_failed_build_never_runs(self):
+        def fail(argv, cwd, timeout, capture=False):
+            if "build" in argv:
+                raise subprocess.CalledProcessError(1, argv)
+            return self.stub(argv, cwd, timeout, capture)
+        self.assertEqual(self.run_stubbed("run", fail), 1)
+        self.assertEqual(self.report()["status"], "failed")
+        self.assertNotIn("proof_build", self.report())
+        self.assertFalse((self.root / "result/program").exists())
+        self.assertNotIn([str(self.root / "result/program")], self.calls)
+
+    def test_no_reuse_of_existing_output(self):
+        (self.root / "result").mkdir()
+        (self.root / "result/program").write_bytes(b"old artifact")
+        self.assertEqual(self.run_stubbed("run"), 1)
+        self.assertFalse(self.calls)
+        self.assertEqual((self.root / "result/program").read_bytes(), b"old artifact")
+
+    def test_wrong_bazel_version_refused(self):
+        def wrong(argv, cwd, timeout, capture=False):
+            if "--version" in argv:
+                return b"bazel 1.0\n"
+            return self.stub(argv, cwd, timeout, capture)
+        self.assertEqual(self.run_stubbed("run", wrong), 1)
+        self.assertEqual(self.report()["status"], "failed")
+        self.assertFalse(any("build" in call for call in self.calls))
+
+    def test_wrong_compiler_refused(self):
+        binary = self.toolchain / "rattle/build/rattle"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"wrong")
+        binary.chmod(0o755)
+        with patch.object(sdk.platform, "system", return_value="Linux"), \
+             patch.object(sdk.platform, "machine", return_value="x86_64"):
+            self.assertEqual(sdk.main(self.command("build")), 1)
+        self.assertEqual(self.report()["status"], "failed")
+        self.assertNotIn("proof_build", self.report())
+
+
+if __name__ == "__main__":
+    unittest.main()
