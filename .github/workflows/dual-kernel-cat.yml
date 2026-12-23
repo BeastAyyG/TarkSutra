@@ -1,0 +1,117 @@
+name: Independent cat proof recheck
+on:
+  push:
+    branches: [diagnostics/dual-kernel-cat]
+    paths: ['.github/workflows/dual-kernel-cat.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  cat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+      COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+      ARCHIVE_SHA: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
+      TAG: v0.1.0-preview.1
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 249675a02b25415ae6456af04810283c08f3bc27
+          path: producer
+          persist-credentials: false
+      - name: Install exact public release and produce original cat caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: producer/rattle
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          nproc; free -h; df -h .
+          mkdir "$RUNNER_TEMP/preview"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/preview" --pattern tarksutra-linux-x86_64.tar.gz --pattern SHA256SUMS
+          (
+            cd "$RUNNER_TEMP/preview"
+            sha256sum -c SHA256SUMS
+            printf '%s  %s\n' "$ARCHIVE_SHA" tarksutra-linux-x86_64.tar.gz | sha256sum -c -
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER_SHA" tarksutra-linux-x86_64/rattle | sha256sum -c -
+          )
+          mkdir -p build
+          install -m 755 "$RUNNER_TEMP/preview/tarksutra-linux-x86_64/rattle" build/rattle
+          rm -rf "$RUNNER_TEMP/preview"
+          bazel --version
+          bazel build --define checked=off --jobs=2 //tests/programs/cat
+          bootstrap/recheck/caches.sh tests/programs/cat > "$RUNNER_TEMP/cat-caches.txt"
+          cat "$RUNNER_TEMP/cat-caches.txt"
+          test -s "$RUNNER_TEMP/cat-caches.txt"
+          grep -Eq '/cat\.verdict\.cache$' "$RUNNER_TEMP/cat-caches.txt"
+          while IFS= read -r cache; do
+            test -d "$cache"
+            test -z "$(find "$cache" ! -type f ! -type d -print -quit)"
+          done < "$RUNNER_TEMP/cat-caches.txt"
+          sha256sum bazel-bin/tests/programs/cat/cat
+          bazel shutdown
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 249675a02b25415ae6456af04810283c08f3bc27
+          path: verifier
+          persist-credentials: false
+      - name: Build the independent checker tools from the pinned Rust source
+        working-directory: verifier/antt
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustc --version --verbose
+          cargo build --locked --release -p antt -p antt-core --target-dir "$RUNNER_TEMP/recheck-cargo"
+          sha256sum "$RUNNER_TEMP/recheck-cargo/release/antt" "$RUNNER_TEMP/recheck-cargo/release/antt-core"
+      - name: Recheck source claim and verdict with both kernels; assemble reference ELF
+        working-directory: verifier/rattle
+        env:
+          KERNEL: both
+          JOBS: "2"
+          JOB_MEMORY: "3"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --exit-code
+          test ! -e build/rattle
+          export ANTT="$RUNNER_TEMP/recheck-cargo/release/antt"
+          export ANTT_CORE="$RUNNER_TEMP/recheck-cargo/release/antt-core"
+          export WORK="$RUNNER_TEMP/cat-independent"
+          mapfile -t caches < "$RUNNER_TEMP/cat-caches.txt"
+          test "${#caches[@]}" -gt 2
+          printf 'KERNEL=%s; independently compiled tools; fresh pinned verifier checkout; no hostile-compiler sandbox claimed\n' "$KERNEL"
+          /usr/bin/time -v bootstrap/recheck/recheck.sh cat "$RUNNER_TEMP/cat-rechecked" "${caches[@]}"
+          test -x "$RUNNER_TEMP/cat-rechecked"
+          cat "$WORK/final.core.antt"
+          grep -F 'axioms: none' "$WORK/final.listing"
+          sha256sum bootstrap/recheck/claims/cat.antt tests/programs/cat/specs/Lib.antt "$WORK/final.core.antt" "$WORK/final.listing" "$RUNNER_TEMP/cat-rechecked"
+          file "$RUNNER_TEMP/cat-rechecked"
+          printf 'TarkSutra\000proof\n' > "$RUNNER_TEMP/cat-input"
+          timeout 30 "$RUNNER_TEMP/cat-rechecked" < "$RUNNER_TEMP/cat-input" > "$RUNNER_TEMP/cat-output"
+          cmp "$RUNNER_TEMP/cat-input" "$RUNNER_TEMP/cat-output"
+          : > "$RUNNER_TEMP/empty"
+          timeout 30 "$RUNNER_TEMP/cat-rechecked" < "$RUNNER_TEMP/empty" > "$RUNNER_TEMP/cat-output"
+          test ! -s "$RUNNER_TEMP/cat-output"
+          git diff --exit-code
+          echo 'Reference ELF passed embedded NUL and empty-input byte comparisons.'
+      - name: Final resource and diagnostic evidence
+        if: always()
+        run: |
+          free -h
+          df -h .
+          dir="$RUNNER_TEMP/cat-independent"
+          if test -d "$dir"; then
+            for log in "$dir"/claim.cache.log "$dir"/terms.cache.log "$dir"/build.cache.log "$dir"/proof.log "$dir"/errors; do
+              test -f "$log" || continue
+              echo "==== ${log##*/} ===="
+              tail -n 40 "$log"
+            done
+          fi
