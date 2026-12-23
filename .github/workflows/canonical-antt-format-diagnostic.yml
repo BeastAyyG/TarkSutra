@@ -68,13 +68,69 @@ jobs:
           diff_rc=0
           diff -u --label "original Properties.antt" --label "canonical Properties.antt" "$p" "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT" || diff_rc=$?
           test "$diff_rc" = 1 || { echo "Expected changed output, diff exit=$diff_rc"; exit 1; }
+          physical=third_party/cubical/src/Cubical/Hits/Pushout/Properties.antt
+          test "$(realpath "$p")" = "$(realpath "$physical")"
+          test "$(git -C "$GITHUB_WORKSPACE" ls-files -- "antt/$physical")" = "antt/$physical"
+          printf '%s  %s\n' '0bfa253dcfec70170a1eee598675700c0b454c12453b2a9f2bad1d9c29983bb1' "$p" | sha256sum -c -
+          printf '%s  %s\n' 'c0ca03b6159b73834b2c2b40c312912a28b7c88628deb8b0e266ba8caffd969a' "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT" | sha256sum -c -
+          # Preserve a fresh report before changing the disposable checkout. Do not
+          # treat report failures as a formatter failure; record and compare later.
+          export ANTT_CACHE_DIR="$(mktemp -d "$RUNNER_TEMP/report-before.XXXXXX")"
+          report_rc=0
+          cargo run --locked -j 2 -p antt -- report "$p" > "$RUNNER_TEMP/report-before.json" || report_rc=$?
+          printf 'original report exit=%s\n' "$report_rc"
+          printf '%s\n' "$report_rc" > "$RUNNER_TEMP/report-before.status"
           cp "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT" "$p"
           rm crates/antt/tests/fmt_diagnostic.rs
           changed="$(git -C "$GITHUB_WORKSPACE" diff --name-only --)"
           printf 'changed paths:\n%s\n' "$changed"
-          test "$changed" = "antt/$p" || { echo 'Unexpected tracked diff'; git status --short; exit 1; }
+          test "$changed" = "antt/$physical" || { echo 'Unexpected tracked diff'; git status --short; exit 1; }
           git -C "$GITHUB_WORKSPACE" diff --check || { echo 'Canonical text failed git diff --check'; exit 1; }
-          git -C "$GITHUB_WORKSPACE" diff -- "antt/$p"
+          git -C "$GITHUB_WORKSPACE" diff -- "antt/$physical"
       - name: Run unchanged test after exact formatter output
         if: steps.original.outputs.original_status != '0'
         run: cargo test --locked -j 2 -p antt --test fmt_clean -- --nocapture
+      - name: Fresh canonical report and compare kernel evidence
+        if: steps.original.outputs.original_status != '0'
+        run: |
+          p=port/cubical/src/Cubical/Hits/Pushout/Properties.antt
+          export ANTT_CACHE_DIR="$(mktemp -d "$RUNNER_TEMP/report-after.XXXXXX")"
+          report_rc=0
+          cargo run --locked -j 2 -p antt -- report "$p" > "$RUNNER_TEMP/report-after.json" || report_rc=$?
+          printf 'canonical report exit=%s\n' "$report_rc"
+          test "$(cat "$RUNNER_TEMP/report-before.status")" = 0
+          test "$report_rc" = 0
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, os, hashlib
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          def fingerprint(path):
+              doc = json.loads(path.read_text())
+              assert doc["verdict"] in ("accepted", "accepted:with-axioms"), doc["verdict"]
+              assert not doc["caught"], doc["caught"]
+              assert doc["holes"] == {"declarations": 0, "goals": 0}, doc["holes"]
+              t = doc["trust"]
+              assert not t["on_trust"] and t["on_trust_elsewhere"] == 0
+              assert not t.get("elaboration_from_cache")
+              declarations = doc["declarations"]
+              assert declarations, "empty declarations"
+              fields = ("name", "kind", "signature", "status", "kernel", "depends_on", "assumed",
+                        "depends_on_axioms", "depends_on_holes", "depends_on_unadmitted")
+              rows = []
+              for d in declarations:
+                  assert d["status"] in ("admitted", "axiom"), (d["name"], d["status"])
+                  assert d["kernel"] is not None, d["name"]
+                  assert d["status"] == "axiom" or d["kernel_checked"], d["name"]
+                  rows.append({key: d.get(key) for key in fields})
+              print("Report", path.name, "verdict", doc["verdict"], "declarations", len(rows))
+              print("Axioms", doc.get("axioms", []), "native extensions", t["native_extensions"])
+              result = {"module": doc["module"], "verdict": doc["verdict"], "axioms": doc.get("axioms", []),
+                        "native_extensions": t["native_extensions"], "assumed": t["assumed"],
+                        "declarations": rows}
+              print("Fingerprint SHA256", hashlib.sha256(json.dumps(result, sort_keys=True, ensure_ascii=False).encode()).hexdigest())
+              return result
+          before = fingerprint(tmp / "report-before.json")
+          after = fingerprint(tmp / "report-after.json")
+          assert before == after, "Kernel evidence differs; investigate before source change"
+          print("MATCH: fresh report declaration / interface / body / auxiliary hashes, dependencies and trust assumptions")
+          PY
