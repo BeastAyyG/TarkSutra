@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [positive, negative]
+        case: [positive, negative, quickstart]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -73,12 +73,25 @@ jobs:
           mkdir -p source/rattle/build
           install -m 755 "$d/tarksutra-linux-x86_64/rattle" source/rattle/build/rattle
       - name: Actual SDK acceptance on fresh external source and output
+        if: matrix.case != 'quickstart'
         env:
           CASE: ${{ matrix.case }}
         run: |
           python3 tooling/tools/sdk_acceptance.py --toolchain source --scratch "$RUNNER_TEMP/sdk-acceptance" --case "$CASE"
+      - name: Fresh-install release quickstart (documented cat sample)
+        if: matrix.case == 'quickstart'
+        working-directory: source/rattle
+        run: |
+          "$RUNNER_TEMP/preview-download/tarksutra-linux-x86_64/tarksutra-compiler" --help
+          "$RUNNER_TEMP/preview-download/tarksutra-linux-x86_64/rattle" --help
+          build/rattle --help
+          printf 'hello TarkSutra\n' | bazel run //tests/programs/cat > "$RUNNER_TEMP/cat.stdout"
+          printf 'hello TarkSutra\n' > "$RUNNER_TEMP/cat.expected"
+          cmp "$RUNNER_TEMP/cat.expected" "$RUNNER_TEMP/cat.stdout"
+          cat "$RUNNER_TEMP/cat.stdout"
+          echo 'Actual public release quickstart PASSED (Linux x86-64; exact output).'
       - name: Print final report if available (no artifact storage)
-        if: always()
+        if: always() && matrix.case != 'quickstart'
         run: |
           report="$RUNNER_TEMP/sdk-acceptance/result/report.json"
           if test -f "$report"; then cat "$report"; fi
