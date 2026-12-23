@@ -1,0 +1,93 @@
+name: Focused variants parity diagnostic
+on:
+  push:
+    branches: [diagnostics/variants-source-parity]
+    paths: ['.github/workflows/variants-source-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  variants-hello:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TAG: v0.1.0-preview.1
+      SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+      COMPILER_SHA256: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+      ARCHIVE_SHA256: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 249675a02b25415ae6456af04810283c08f3bc27
+          persist-credentials: false
+      - name: Install and authenticate exact released compiler and source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p "$RUNNER_TEMP/tarksutra-release"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/tarksutra-release" --pattern 'tarksutra-linux-x86_64.tar.gz' --pattern SHA256SUMS
+          (
+            cd "$RUNNER_TEMP/tarksutra-release"
+            sha256sum -c SHA256SUMS
+            printf '%s  %s\n' "$ARCHIVE_SHA256" tarksutra-linux-x86_64.tar.gz | sha256sum -c -
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER_SHA256" tarksutra-linux-x86_64/rattle | sha256sum -c -
+          )
+          mkdir -p rattle/build
+          install -m 755 "$RUNNER_TEMP/tarksutra-release/tarksutra-linux-x86_64/rattle" rattle/build/rattle
+          git rev-parse HEAD
+          git diff --exit-code
+          sha256sum rattle/tests/programs/variants.sh
+          nproc
+          free -h
+          df -h .
+          df -i .
+      - name: Unchanged original harness, one selected group
+        id: original
+        working-directory: rattle
+        run: |
+          set +e
+          bazel test --define checked=off --jobs=2 --test_env=VARIANTS=hello --test_output=all //tests/programs:variants_test
+          rc=$?
+          set -e
+          printf 'original_bazel_status=%s\n' "$rc"
+          df -h . "$RUNNER_TEMP"
+          df -i . "$RUNNER_TEMP"
+          free -h
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Diagnostic-only reproduction if original failed
+        if: steps.original.outputs.rc != '0'
+        working-directory: rattle
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/programs/variants.sh')
+          s = p.read_text()
+          old = 'set -euo pipefail\n'
+          assert s.count(old) == 1
+          s = s.replace(old, old + 'set -E\ntrap \'rc=$?; printf "diagnostic ERR rc=%s line=%s function=%s\\n" "$rc" "$LINENO" "${FUNCNAME[*]-main}" >&2\' ERR\n')
+          old = '    "check_$1"\n'
+          assert s.count(old) == 1
+          s = s.replace(old, '    printf "diagnostic entered group=%s work=%s\\n" "$1" "$work" >&2\n    df -h "$work" >&2\n    df -i "$work" >&2\n    free -h >&2\n' + old)
+          p.write_text(s)
+          PY
+          git diff -- tests/programs/variants.sh
+          bash -n tests/programs/variants.sh
+          set +e
+          bazel test --define checked=off --jobs=2 --test_env=VARIANTS=hello --test_output=all //tests/programs:variants_test
+          rc=$?
+          set -e
+          printf 'instrumented_bazel_status=%s\n' "$rc"
+          df -h . "$RUNNER_TEMP"
+          df -i . "$RUNNER_TEMP"
+          free -h
+          exit "$rc"
+      - name: Retain original test result as gate
+        if: always()
+        env:
+          ORIGINAL_STATUS: ${{ steps.original.outputs.rc }}
+        run: test "$ORIGINAL_STATUS" = 0
