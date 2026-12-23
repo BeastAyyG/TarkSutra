@@ -72,6 +72,10 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(report["binary_sha256"], sdk.sha(self.root / "result/program"))
         ws = self.root / "result/workspace"
         self.assertEqual((ws / "BUILD.bazel").read_text(), sdk.BUILD)
+        proof = ws / "proofs/Lib.antt"
+        self.assertEqual(proof.read_bytes(), b"pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n")
+        self.assertEqual(report["generated_proof_sha256"], sdk.sha(proof))
+        self.assertFalse((self.project / "proofs").exists())
         self.assertIn("proved = True", sdk.BUILD)
         self.assertIn("axioms = []", sdk.BUILD)
         self.assertIn('"'+ str(self.toolchain / "rattle") + '"', (ws / "MODULE.bazel").read_text())
@@ -95,6 +99,13 @@ class SDKTests(unittest.TestCase):
         (self.project / "BUILD.bazel").write_text("proved = False")
         self.assertEqual(self.run_stubbed("run"), 1)
         self.assertFalse(self.calls)
+
+    def test_user_proof_override_refused(self):
+        (self.project / "proofs").mkdir()
+        (self.project / "proofs/Lib.antt").write_text("user override")
+        self.assertEqual(self.run_stubbed("run"), 1)
+        self.assertFalse(self.calls)
+        self.assertFalse((self.root / "result").exists())
 
     def test_symlink_source_refused(self):
         link = self.project / "src/main.rt"

@@ -30,6 +30,8 @@ rattle_binary(
     axioms = [],
 )
 '''
+# Pinned rattle/docs/GUIDE.md: checked default tactic for open goals.
+DEFAULT_PROOF = "pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n"
 STARTER = """fn main() {}
 """
 
@@ -139,6 +141,9 @@ def managed_build(a):
         work.mkdir()
         (work / "src").mkdir()
         (work / "src/main.rt").write_bytes(data)
+        (work / "proofs").mkdir()
+        (work / "proofs/Lib.antt").write_text(DEFAULT_PROOF, encoding="utf-8")
+        report["generated_proof_sha256"] = sha(work / "proofs/Lib.antt")
         (work / "MODULE.bazel").write_text(module(repo), encoding="utf-8")
         (work / "BUILD.bazel").write_text(BUILD, encoding="utf-8")
         (work / ".bazelversion").write_text(BAZEL + "\n", encoding="utf-8")

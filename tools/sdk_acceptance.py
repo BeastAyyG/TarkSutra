@@ -19,11 +19,10 @@ fn identity(x: u8) -> u8
 fn main() { let _ = identity(1); }
 """
 INVALID = VALID.replace("{ x }", "{ 0 }")
-# Pinned compiler cli/rattle/src/sources.rt Error::Unanswered/TacticFailed.
-PROOF_REFUSALS = (
-    "`identity` has goals that proofs/ doesn't answer",
-    "`identity` has goals that its tactic doesn't prove",
-)
+# Pinned GUIDE.md and compiler cli/rattle/src/sources.rt Error::TacticFailed.
+# Missing proofs alone is no longer sufficient negative evidence.
+EXPECTED_PROOF = b"pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n"
+PROOF_REFUSAL = "`identity` has goals that its tactic doesn't prove"
 
 
 def require(condition, why):
@@ -55,6 +54,7 @@ def load_report(out, text, status):
         "expected_compiler_sha256": COMPILER,
         "project_source_sha256": digest(text.encode()),
         "proof_mode": "checked=off; generated proved=True, axioms=[]",
+        "generated_proof_sha256": digest(EXPECTED_PROOF),
         "bazel_version_actual": "bazel " + BAZEL,
     }.items():
         require(report.get(key) == value, f"report mismatch: {key}")
@@ -63,6 +63,8 @@ def load_report(out, text, status):
     config = (out / "workspace/BUILD.bazel").read_text()
     require("proved = True" in config and "axioms = []" in config, "proof config missing")
     require((out / "workspace/src/main.rt").read_text() == text, "staged source mismatch")
+    require((out / "workspace/proofs/Lib.antt").read_bytes() == EXPECTED_PROOF,
+            "staged default tactic mismatch")
     return report
 
 
@@ -105,8 +107,8 @@ def main():
     else:
         log = invoke(command, scratch / "negative.log", 1)
         report = load_report(out, text, "failed")
-        require(any(phrase in log for phrase in PROOF_REFUSALS),
-                "no source-grounded identity proof refusal; setup/parse failures aren't proof evidence")
+        require(PROOF_REFUSAL in log,
+                "no actual identity tactic failure; missing proofs/setup/parse failures are not proof evidence")
         require(report.get("exit_code", 0) != 0, "missing build failure exit code")
         require(not {"proof_build", "binary_sha256", "run_exit_code"} & report.keys(),
                 "negative run reported successful proof/build/run")
