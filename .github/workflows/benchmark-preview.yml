@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.suites == 'benchmarks' && '["exprc","zlib"]' || '["exprc","zlib","external"]') }}
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.suites != 'all' && '["exprc","zlib"]' || '["exprc","zlib","external"]') }}
     env:
       TAG: v0.1.0-preview.1
       SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
