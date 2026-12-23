@@ -1,0 +1,41 @@
+name: Native appendvec portability
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "antt/crates/antt-appendvec/**"
+      - ".github/workflows/appendvec-native.yml"
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: antt
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustc -vV
+      - run: cargo test --locked -p antt-appendvec -- --test-threads=2
+      - run: cargo clippy --locked -p antt-appendvec --all-targets -- -D warnings
+      - run: rustfmt --check --edition 2024 crates/antt-appendvec/src/reserve.rs
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    defaults:
+      run:
+        working-directory: antt
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add miri rust-src
+      - run: bash crates/antt-appendvec/miri.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genuine-appendvec-miri-record
+          path: antt/crates/antt-appendvec/miri-checked
+          if-no-files-found: error
