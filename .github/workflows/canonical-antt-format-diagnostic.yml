@@ -43,9 +43,12 @@ jobs:
           original = Path("crates/antt/tests/fmt_clean.rs").read_text()
           old = "Ok(_) => unformatted.push(name),"
           new = '''Ok(out) => {
-              if name == "port/cubical/src/Cubical/Hits/Pushout/Properties.antt" {
+              let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../port/cubical/src/Cubical/Hits/Pushout/Properties.antt");
+              eprintln!("FMT-DIAGNOSTIC: mismatch name={name:?} path={path:?} old={} new={}", src.len(), out.len());
+              if path.canonicalize().unwrap() == target.canonicalize().unwrap() {
                   let destination = std::env::var("TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT").unwrap();
-                  std::fs::write(destination, out.as_bytes()).unwrap();
+                  std::fs::write(&destination, out.as_bytes()).unwrap();
+                  eprintln!("FMT-DIAGNOSTIC: wrote canonical output {destination}");
               }
               unformatted.push(name);
           },'''
@@ -55,15 +58,23 @@ jobs:
           export TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT="$RUNNER_TEMP/canonical.antt"
           rc=0
           cargo test --locked -j 2 -p antt --test fmt_diagnostic -- --nocapture 2>&1 | tee "$RUNNER_TEMP/fmt-instrumented.log" || rc=$?
-          test "$rc" != 0
-          grep -F '1 library file(s) are not in' "$RUNNER_TEMP/fmt-instrumented.log"
-          test -s "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT"
+          printf 'instrumented exit=%s\n' "$rc"
+          test "$rc" != 0 || { echo 'Expected formatting failure'; exit 1; }
+          grep -F '1 library file(s) are not in' "$RUNNER_TEMP/fmt-instrumented.log" || { echo 'Expected sole formatting failure absent'; exit 1; }
+          grep -F 'FMT-DIAGNOSTIC: wrote canonical output' "$RUNNER_TEMP/fmt-instrumented.log" || { echo 'Capture did not run'; exit 1; }
+          test -s "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT" || { echo 'Captured output missing or empty'; ls -l "$RUNNER_TEMP"; exit 1; }
           p=port/cubical/src/Cubical/Hits/Pushout/Properties.antt
+          sha256sum "$p" "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT"
+          diff_rc=0
+          diff -u --label "original Properties.antt" --label "canonical Properties.antt" "$p" "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT" || diff_rc=$?
+          test "$diff_rc" = 1 || { echo "Expected changed output, diff exit=$diff_rc"; exit 1; }
           cp "$TARKSUTRA_FMT_DIAGNOSTIC_OUTPUT" "$p"
           rm crates/antt/tests/fmt_diagnostic.rs
-          test "$(git diff --name-only)" = "antt/$p"
-          git diff --check
-          git diff -- "$p"
+          changed="$(git -C "$GITHUB_WORKSPACE" diff --name-only --)"
+          printf 'changed paths:\n%s\n' "$changed"
+          test "$changed" = "antt/$p" || { echo 'Unexpected tracked diff'; git status --short; exit 1; }
+          git -C "$GITHUB_WORKSPACE" diff --check || { echo 'Canonical text failed git diff --check'; exit 1; }
+          git -C "$GITHUB_WORKSPACE" diff -- "antt/$p"
       - name: Run unchanged test after exact formatter output
         if: steps.original.outputs.original_status != '0'
         run: cargo test --locked -j 2 -p antt --test fmt_clean -- --nocapture
