@@ -32,6 +32,8 @@ class SDKTests(unittest.TestCase):
     def stub(self, argv, cwd, timeout, capture=False):
         self.calls.append([str(x) for x in argv])
         if "--version" in argv:
+            if argv[1:] != ["--version"]:
+                raise subprocess.CalledProcessError(2, argv)
             return b"bazel 9.3.1\n"
         if "build" in argv:
             root = Path(next(x.split("=", 1)[1] for x in argv if x.startswith("--output_user_root=")))
@@ -64,6 +66,7 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(self.run_stubbed("build"), 0)
         report = self.report()
         self.assertEqual(report["status"], "passed")
+        self.assertIn(["/fake/bazel", "--version"], self.calls)
         self.assertIn("--define=checked=off", report["build_command"])
         self.assertIn("--ignore_all_rc_files", report["build_command"])
         self.assertEqual(report["binary_sha256"], sdk.sha(self.root / "result/program"))

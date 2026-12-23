@@ -144,7 +144,8 @@ def managed_build(a):
         (work / ".bazelversion").write_text(BAZEL + "\n", encoding="utf-8")
         root = out / "bazel-root"
         prefix = [bazel, "--ignore_all_rc_files", f"--output_user_root={root}"]
-        version = execute(prefix + ["--version"], work, 120, True).decode().strip()
+        # Bazel handles --version only as the first and sole argument.
+        version = execute([bazel, "--version"], work, 120, True).decode().strip()
         report["bazel_version_actual"] = version
         if version != "bazel " + BAZEL:
             raise ValueError("Bazel version differs from pin")
