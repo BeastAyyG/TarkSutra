@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-COMMIT = "4a080c05bc9a72d5e3b1ca5336e931dd82165079"
+COMMIT = "249675a02b25415ae6456af04810283c08f3bc27"
 COMPILER = "f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75"
 BAZEL = "9.3.1"
 MANIFEST = f'''schema = 1
