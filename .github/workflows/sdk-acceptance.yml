@@ -14,18 +14,29 @@ defaults:
 env:
   TAG: v0.1.0-preview.1
   SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+  ARCHIVE_SHA: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
   COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
 jobs:
   public-release-required:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require publicly accessible release (fail, never green-skip)
+      - name: Require published release metadata (fail, never green-skip)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' "https://api.github.com/repos/BeastAyyG/TarkSutra/releases/tags/$TAG" > "$RUNNER_TEMP/release.json" || {
-            echo 'Release unavailable publicly. This is a blocked acceptance gate, not proof failure. Re-run after publication.'
+          # Read-only repository token is used only for the fixed API endpoint,
+          # without redirect forwarding. Actual asset downloads below are public.
+          if ! curl -fsS --retry 2 --proto '=https' --proto-redir '=https' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -D "$RUNNER_TEMP/release.headers" \
+            "https://api.github.com/repos/BeastAyyG/TarkSutra/releases/tags/$TAG" \
+            > "$RUNNER_TEMP/release.json"; then
+            # Do not print the request header or response body.
+            grep -Ei '^(HTTP/|x-ratelimit-(remaining|reset):|retry-after:)' "$RUNNER_TEMP/release.headers" || true
+            echo 'Published release metadata unavailable. This blocks acceptance, not a proof failure.'
             exit 1
-          }
+          fi
           python3 - <<'PY'
           import json, os
           from pathlib import Path
@@ -65,6 +76,7 @@ jobs:
           curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' "$url/SHA256SUMS" -o "$d/SHA256SUMS"
           (
             cd "$d"
+            printf '%s  %s\n' "$ARCHIVE_SHA" tarksutra-linux-x86_64.tar.gz | sha256sum -c -
             sha256sum --strict -c SHA256SUMS
             tar -xzf tarksutra-linux-x86_64.tar.gz
             printf '%s  %s\n' "$COMPILER_SHA" tarksutra-linux-x86_64/rattle | sha256sum -c -

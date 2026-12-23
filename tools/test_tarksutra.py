@@ -95,6 +95,28 @@ class SDKTests(unittest.TestCase):
                 build.assert_not_called()
                 self.assertFalse((self.root / "result").exists())
 
+    def test_jobs_limits_and_exact_build_flags(self):
+        for jobs in (1, 2, 4, 8):
+            with self.subTest(jobs=jobs), \
+                 patch.object(sdk, "validate_toolchain", return_value=self.compiler), \
+                 patch.object(sdk.shutil, "which", return_value="/fake/bazel"), \
+                 patch.object(sdk, "execute", side_effect=self.stub):
+                output = f"result-{jobs}"
+                self.assertEqual(sdk.main(self.command("build", output) + ["--jobs", str(jobs)]), 0)
+                cmd = self.report(output)["build_command"]
+                self.assertEqual([arg for arg in cmd if arg.startswith("--jobs=")], [f"--jobs={jobs}"])
+                self.assertIn("--define=checked=off", cmd)
+
+    def test_jobs_rejected_before_build(self):
+        for value in ("0", "-1", "3", "9", "1000000000", "--foo"):
+            with self.subTest(value=value), patch.object(sdk, "managed_build") as build, \
+                 contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as err:
+                    sdk.main(self.command("run") + ["--jobs=" + value])
+                self.assertEqual(err.exception.code, 2)
+                build.assert_not_called()
+                self.assertFalse((self.root / "result").exists())
+
     def test_check_is_real_build_dispatch(self):
         self.assertEqual(self.run_stubbed("check"), 0)
         self.assertTrue(any("build" in call for call in self.calls))

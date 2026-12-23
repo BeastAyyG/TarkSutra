@@ -113,7 +113,21 @@ def save_report(out, report):
     tmp.replace(out / "report.json")
 
 
+def jobs_flag(jobs):
+    # Constrain resource consumption and never interpolate a CLI string into argv.
+    if jobs == 1:
+        return "--jobs=1"
+    if jobs == 2:
+        return "--jobs=2"
+    if jobs == 4:
+        return "--jobs=4"
+    if jobs == 8:
+        return "--jobs=8"
+    raise ValueError("jobs must be 1, 2, 4 or 8")
+
+
 def managed_build(a):
+    job_option = jobs_flag(a.jobs)
     project = a.project.absolute()
     data = source(project)
     repo, out = a.toolchain.resolve(), a.output.absolute()
@@ -155,7 +169,7 @@ def managed_build(a):
         if version != "bazel " + BAZEL:
             raise ValueError("Bazel version differs from pin")
         cmd = prefix + ["build", "--define=checked=off", "--lockfile_mode=off",
-                        f"--jobs={a.jobs}", ":program"]
+                        job_option, ":program"]
         report["build_command"] = cmd
         save_report(out, report)
         execute(cmd, work, a.build_seconds)
@@ -199,7 +213,7 @@ def main(argv=None):
         sub.add_argument("project", type=Path)
         sub.add_argument("--toolchain", type=Path, required=True)
         sub.add_argument("--output", type=Path, required=True)
-        sub.add_argument("--jobs", type=int, default=2)
+        sub.add_argument("--jobs", type=int, choices=(1, 2, 4, 8), default=2)
         sub.add_argument("--build-seconds", type=int, default=18000)
         if action == "run":
             sub.add_argument("--run-seconds", type=int, default=120)
@@ -208,8 +222,8 @@ def main(argv=None):
         if a.action == "new":
             scaffold(a.project.absolute())
         else:
-            if min(a.jobs, a.build_seconds, getattr(a, "run_seconds", 1)) < 1:
-                raise ValueError("timeouts and jobs must be positive")
+            if min(a.build_seconds, getattr(a, "run_seconds", 1)) < 1:
+                raise ValueError("timeouts must be positive")
             managed_build(a)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"tarksutra: {exc}", file=sys.stderr)
