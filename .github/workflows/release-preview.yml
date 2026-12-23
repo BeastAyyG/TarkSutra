@@ -13,8 +13,11 @@ env:
   JOBS: "2"
   CARGO_BUILD_JOBS: "2"
   TAG: v0.1.0-preview.1
+  SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+  DRAFT_URL: https://github.com/BeastAyyG/TarkSutra/releases/tag/untagged-b7adf0277e603a2d92f7
+  DRAFT_TITLE: TarkSutra v0.1.0-preview.1 (Linux x86-64)
   EXPECTED_COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
-  CHECKPOINT_KEY: tarksutra-stage1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+  CHECKPOINT_KEY: tarksutra-stage1-249675a02b25415ae6456af04810283c08f3bc27-${{ github.run_id }}-${{ github.run_attempt }}
 jobs:
   first:
     if: github.ref == 'refs/heads/main' && github.repository == 'BeastAyyG/TarkSutra'
@@ -30,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - name: Verify free cache limit and available allowance
         env:
@@ -71,27 +74,23 @@ jobs:
           tar -xOzf "$RUNNER_TEMP/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$RUNNER_TEMP/musl-COPYRIGHT"
           test -s "$RUNNER_TEMP/musl-COPYRIGHT"
 
-      - name: Pin release source tag and create empty unpublished draft before bootstrap
+      - name: Verify pinned source tag and exact existing empty draft
         id: pin
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
-          test -z "$existing"
-          ref="$(git ls-remote origin "refs/tags/$TAG")"
-          if [[ -z "$ref" ]]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
-          fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "TarkSutra v0.1.0-preview.1 (Linux x86-64)" --notes-file docs/PREVIEW-RELEASE.md
-          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          # GitHub draft REST tag_name can be a temporary untagged-* value.
+          # Resolve the pending tag through GraphQL (as gh release does).
+          id="$(gh api graphql -f query='query($owner:String!,$name:String!,$tagName:String!){repository(owner:$owner,name:$name){release(tagName:$tagName){databaseId isDraft}}}' -f owner=BeastAyyG -f name=TarkSutra -f tagName="$TAG" --jq '.data.repository.release | select(.isDraft) | .databaseId')"
           [[ "$id" =~ ^[0-9]+$ ]]
-          check="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq ".draft and .prerelease and (.assets | length == 0) and (.tag_name == \"$TAG\")")"
-          test "$check" = true
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)" = "$id"
+          draft="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")"
+          jq -e --arg url "$DRAFT_URL" --arg title "$DRAFT_TITLE" --argjson id "$id" '.id == $id and .html_url == $url and .name == $title and .draft and .prerelease and (.assets | length == 0)' <<< "$draft" >/dev/null
           printf 'draft_id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+          printf 'Verified existing empty draft ID %s at %s\n' "$id" "$SOURCE_SHA"
       - name: Source bootstrap stages 0 and 1
         id: bootstrap
         timeout-minutes: 330
@@ -129,14 +128,14 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - name: Verify pinned checkout and release tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
           test ! -e rattle/build/stage1/bootstrap
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -213,12 +212,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DRAFT_ID: ${{ needs.first.outputs.draft_id }}
         run: |
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
-          [[ "$DRAFT_ID" =~ ^[0-9]+$ ]]
-          latest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
-          test "$latest" = "$DRAFT_ID"
-          check="$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq ".draft and .prerelease and (.assets | length == 0) and (.tag_name == \"$TAG\")")"
-          test "$check" = true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
+          # GitHub draft REST tag_name can be a temporary untagged-* value.
+          # Resolve the pending tag through GraphQL (as gh release does).
+          id="$(gh api graphql -f query='query($owner:String!,$name:String!,$tagName:String!){repository(owner:$owner,name:$name){release(tagName:$tagName){databaseId isDraft}}}' -f owner=BeastAyyG -f name=TarkSutra -f tagName="$TAG" --jq '.data.repository.release | select(.isDraft) | .databaseId')"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)" = "$id"
+          draft="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")"
+          jq -e --arg url "$DRAFT_URL" --arg title "$DRAFT_TITLE" --argjson id "$id" '.id == $id and .html_url == $url and .name == $title and .draft and .prerelease and (.assets | length == 0)' <<< "$draft" >/dev/null
+          test "$id" = "$DRAFT_ID"
           gh release upload "$TAG" dist/tarksutra-linux-x86_64.tar.gz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY"
           check="$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.draft and .prerelease and ([.assets[].name] | sort == ["SHA256SUMS","tarksutra-linux-x86_64.tar.gz"])')"
           test "$check" = true
@@ -226,5 +229,11 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-check" --pattern "tarksutra-linux-x86_64.tar.gz" --pattern SHA256SUMS
           cmp dist/tarksutra-linux-x86_64.tar.gz "$RUNNER_TEMP/release-check/tarksutra-linux-x86_64.tar.gz"
           cmp dist/SHA256SUMS "$RUNNER_TEMP/release-check/SHA256SUMS"
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          # Publish the original numeric release ID, never a newly resolved draft.
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)" = "$DRAFT_ID"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" -F draft=false -f tag_name="$TAG" --silent
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
+          published="$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID")"
+          jq -e --arg tag "$TAG" --argjson id "$DRAFT_ID" '.id == $id and (.draft | not) and .prerelease and .tag_name == $tag and ([.assets[].name] | sort == ["SHA256SUMS","tarksutra-linux-x86_64.tar.gz"])' <<< "$published" >/dev/null
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
