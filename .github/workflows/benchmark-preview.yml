@@ -3,11 +3,19 @@ on:
   push:
     branches: [main]
     paths: ['tools/benchmark_preview.py', 'tools/test_benchmark_preview.py', '.github/workflows/benchmark-preview.yml']
+  pull_request:
+    paths: ['tools/benchmark_preview.py', 'tools/test_benchmark_preview.py', '.github/workflows/benchmark-preview.yml']
   workflow_run:
     workflows: ['Linux preview release']
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      suites:
+        description: Benchmark cases to run (external already tested)
+        type: choice
+        options: [benchmarks, all]
+        default: benchmarks
 permissions:
   contents: read
 defaults:
@@ -15,7 +23,7 @@ defaults:
     shell: bash
 jobs:
   benchmark-unit:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -23,6 +31,12 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tools -p test_benchmark_preview.py -v
+      - name: Check real Bazel version probe
+        working-directory: rattle
+        run: |
+          actual="$(bazel --version)"
+          test "$actual" = "bazel $(cat .bazelversion)"
+          printf 'Verified %s\n' "$actual"
   run-example:
     if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -30,9 +44,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [exprc, zlib, external]
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.suites == 'benchmarks' && '["exprc","zlib"]' || '["exprc","zlib","external"]') }}
     env:
       TAG: v0.1.0-preview.1
+      SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
       COMPILER_SHA256: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -58,6 +73,7 @@ jobs:
           )
           mkdir -p source/rattle/build
           install -m 755 "$RUNNER_TEMP/preview-download/tarksutra-linux-x86_64/rattle" source/rattle/build/rattle
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
           git -C source rev-parse HEAD
           nproc
           free -h

@@ -163,12 +163,15 @@ def main():
     cmd = prefix + ["build"] + flags + SUITES[a.suite]
 
     try:
-        version, _ = call(prefix + ["--version"], "bazel-version")
+        # Bazel recognises --version only when it is the first/sole
+        # argument. Cwd still selects the pinned .bazelversion.
+        version, _ = call([bazel, "--version"], "bazel-version")
         report["bazel_version_actual"] = version.decode().strip()
         if report["bazel_version_actual"] != (
             "bazel " + report["bazel_version_pin"]
         ):
             raise ValueError("actual Bazel version differs from pin")
+        print(f'Verified {report["bazel_version_actual"]}', flush=True)
 
         report["build_command"] = cmd
 
