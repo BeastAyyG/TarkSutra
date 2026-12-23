@@ -22,7 +22,7 @@ jobs:
     steps:
       - name: Require publicly accessible release (fail, never green-skip)
         run: |
-          curl -fsSL --retry 2 "https://api.github.com/repos/BeastAyyG/TarkSutra/releases/tags/$TAG" > "$RUNNER_TEMP/release.json" || {
+          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' "https://api.github.com/repos/BeastAyyG/TarkSutra/releases/tags/$TAG" > "$RUNNER_TEMP/release.json" || {
             echo 'Release unavailable publicly. This is a blocked acceptance gate, not proof failure. Re-run after publication.'
             exit 1
           }
@@ -61,8 +61,8 @@ jobs:
           d="$RUNNER_TEMP/preview-download"
           mkdir "$d"
           url="https://github.com/BeastAyyG/TarkSutra/releases/download/$TAG"
-          curl -fsSL --retry 2 "$url/tarksutra-linux-x86_64.tar.gz" -o "$d/tarksutra-linux-x86_64.tar.gz"
-          curl -fsSL --retry 2 "$url/SHA256SUMS" -o "$d/SHA256SUMS"
+          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' "$url/tarksutra-linux-x86_64.tar.gz" -o "$d/tarksutra-linux-x86_64.tar.gz"
+          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' "$url/SHA256SUMS" -o "$d/SHA256SUMS"
           (
             cd "$d"
             sha256sum --strict -c SHA256SUMS

@@ -171,7 +171,7 @@ def managed_build(a):
         report["binary_sha256"] = sha(published)
         report["proof_build"] = "passed"
         if a.action == "run":
-            execute([published, *a.arg], project, a.run_seconds)
+            execute([published], project, a.run_seconds)
             report["run_exit_code"] = 0
         report["status"] = "passed"
     except Exception as exc:
@@ -203,7 +203,6 @@ def main(argv=None):
         sub.add_argument("--build-seconds", type=int, default=18000)
         if action == "run":
             sub.add_argument("--run-seconds", type=int, default=120)
-            sub.add_argument("--arg", action="append", default=[])
     a = parser.parse_args(argv)
     try:
         if a.action == "new":

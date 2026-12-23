@@ -85,6 +85,16 @@ class SDKTests(unittest.TestCase):
         self.assertIn([str(self.root / "result/program")], self.calls)
         self.assertEqual(self.report()["run_exit_code"], 0)
 
+    def test_run_rejects_arguments_before_build(self):
+        for suffix in (["--arg", "ordinary"], ["--arg=--example"]):
+            with self.subTest(suffix=suffix), patch.object(sdk, "managed_build") as build, \
+                 contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as err:
+                    sdk.main(self.command("run") + suffix)
+                self.assertEqual(err.exception.code, 2)
+                build.assert_not_called()
+                self.assertFalse((self.root / "result").exists())
+
     def test_check_is_real_build_dispatch(self):
         self.assertEqual(self.run_stubbed("check"), 0)
         self.assertTrue(any("build" in call for call in self.calls))
