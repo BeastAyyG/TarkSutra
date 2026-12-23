@@ -127,6 +127,52 @@ class SDKTests(unittest.TestCase):
         self.assertEqual(self.report()["status"], "failed")
         self.assertFalse(any("build" in call for call in self.calls))
 
+    def test_toolchain_untracked_and_ignored_sources_refused(self):
+        repo = self.toolchain
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "rattle/build").mkdir(parents=True)
+        (repo / "rattle/.bazelversion").write_text("9.3.1\n")
+        (repo / ".gitignore").write_text("rattle/build/\n*.rt\n")
+        subprocess.run(["git", "add", ".gitignore", "rattle/.bazelversion"], cwd=repo, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "fixture pin"], cwd=repo, check=True)
+        self.compiler.unlink()  # no other untracked files
+        binary = repo / "rattle/build/rattle"
+        binary.write_bytes(b"test compiler pin")
+        binary.chmod(0o755)
+        pin = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+        with patch.object(sdk, "COMMIT", pin), \
+             patch.object(sdk, "COMPILER", sdk.sha(binary)), \
+             patch.object(sdk.platform, "system", return_value="Linux"), \
+             patch.object(sdk.platform, "machine", return_value="x86_64"):
+            self.assertEqual(sdk.validate_toolchain(repo), binary)
+            rogue = repo / "rattle/library/std/src/local.rt"
+            rogue.parent.mkdir(parents=True)
+            rogue.write_text("ignored source file")
+            with self.assertRaisesRegex(ValueError, "unexpected untracked/ignored"):
+                sdk.validate_toolchain(repo)
+            rogue.unlink()
+            (repo / "rogue.bzl").write_text("untracked config")
+            with self.assertRaisesRegex(ValueError, "unexpected untracked/ignored"):
+                sdk.validate_toolchain(repo)
+
+    def test_scaffold_resolves_ancestor_symlink_and_dotdot(self):
+        checkout = self.root / "sdk"
+        (checkout / "tools").mkdir(parents=True)
+        link = self.root / "checkout-link"
+        link.symlink_to(checkout, target_is_directory=True)
+        with patch.object(sdk, "__file__", str(checkout / "tools/tarksutra.py")):
+            with self.assertRaisesRegex(ValueError, "outside the SDK"):
+                sdk.scaffold(link / "child")
+            with self.assertRaisesRegex(ValueError, "outside the SDK"):
+                sdk.scaffold(checkout / "tools/../child")
+        self.assertFalse((checkout / "child").exists())
+        dangling = self.root / "dangling"
+        dangling.symlink_to(self.root / "target")
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            sdk.scaffold(dangling)
+        self.assertFalse((self.root / "target").exists())
+
     def test_wrong_compiler_refused(self):
         binary = self.toolchain / "rattle/build/rattle"
         binary.parent.mkdir(parents=True)

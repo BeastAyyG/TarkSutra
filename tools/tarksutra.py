@@ -52,6 +52,9 @@ def plain(path):
 
 def scaffold(project):
     # mkdir refuses to overwrite, including an existing empty project.
+    if project.is_symlink():
+        raise ValueError("project path is a symlink")
+    project = project.resolve()
     if project.is_relative_to(Path(__file__).resolve().parents[1]):
         raise ValueError("create a project outside the SDK checkout")
     project.mkdir()
@@ -84,8 +87,12 @@ def validate_toolchain(repo):
         raise ValueError("toolchain checkout is not the pinned source commit")
     if execute(["git", "status", "--porcelain", "--untracked-files=no"], repo, 30, True):
         raise ValueError("tracked toolchain files differ from pin")
-    if (repo / "rattle" / "user.bazelrc").exists():
-        raise ValueError("remove user.bazelrc from the dedicated toolchain checkout")
+    # Without --exclude-standard this also detects ignored inputs. The only
+    # permitted untracked file is the separately hash-checked compiler.
+    extras = execute(["git", "ls-files", "--others", "-z"], repo, 30, True)
+    unexpected = set(extras.split(b"\0")) - {b"", b"rattle/build/rattle"}
+    if unexpected:
+        raise ValueError("unexpected untracked/ignored toolchain files; use a fresh checkout")
     if (repo / "rattle/.bazelversion").read_text().strip() != BAZEL:
         raise ValueError("toolchain Bazel version mismatch")
     return compiler
@@ -117,6 +124,7 @@ def managed_build(a):
         "source_commit": COMMIT, "expected_compiler_sha256": COMPILER,
         "project_source_sha256": hashlib.sha256(data).hexdigest(),
         "proof_mode": "checked=off; generated proved=True, axioms=[]",
+        "dependency_lock": "not pinned transitively; lockfile_mode=off",
         "limitations": "Research preview, trusted inputs only; not verification of compiler executable or security audit.",
     }
     save_report(out, report)
