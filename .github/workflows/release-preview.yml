@@ -1,9 +1,6 @@
 name: Linux preview release
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/release-preview.yml']
 defaults:
   run:
     shell: bash
@@ -12,22 +9,49 @@ permissions:
 concurrency:
   group: tarksutra-preview-release
   cancel-in-progress: false
+env:
+  JOBS: "2"
+  CARGO_BUILD_JOBS: "2"
+  TAG: v0.1.0-preview.1
+  EXPECTED_COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+  CHECKPOINT_KEY: tarksutra-stage1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 jobs:
-  release:
+  first:
     if: github.ref == 'refs/heads/main' && github.repository == 'BeastAyyG/TarkSutra'
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     permissions:
       contents: write
-    env:
-      JOBS: "2"
-      CARGO_BUILD_JOBS: "2"
-      TAG: v0.1.0-preview.1
-      EXPECTED_COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+      actions: read
+    outputs:
+      draft_id: ${{ steps.pin.outputs.draft_id }}
+      stage1_sha: ${{ steps.bootstrap.outputs.stage1_sha }}
+      generated_sha: ${{ steps.bootstrap.outputs.generated_sha }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify free cache limit and available allowance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if limit="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/storage-limit" --jq .max_cache_size_gb 2>"$RUNNER_TEMP/cache-limit.error")"; then
+            :
+          elif grep -Fxq 'gh: Please ensure your account has a valid payment method on file to access this service. (HTTP 402)' "$RUNNER_TEMP/cache-limit.error"; then
+            # GitHub documents custom limits as payment-method opt-in, and 10 GB is included.
+            # https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+            limit=10
+            echo "Exact no-payment-method response; documented default cap applies."
+          else
+            cat "$RUNNER_TEMP/cache-limit.error" >&2
+            exit 1
+          fi
+          used="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes)"
+          [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]
+          (( limit > 0 && limit <= 10 && used + 536870912 < limit * 1000000000 && used + 536870912 < 9000000000 ))
+          echo "Cache capped at $limit GB; active usage $used bytes; checkpoint capped at 512 MiB."
+
       - name: Prepare pinned toolchain
         working-directory: antt
         run: |
@@ -46,10 +70,114 @@ jobs:
           printf "%s  %s\n" a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 "$RUNNER_TEMP/musl.tar.gz" | sha256sum -c -
           tar -xOzf "$RUNNER_TEMP/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$RUNNER_TEMP/musl-COPYRIGHT"
           test -s "$RUNNER_TEMP/musl-COPYRIGHT"
-      - name: Bootstrap from source
-        working-directory: rattle
+
+      - name: Pin release source tag and create empty unpublished draft before bootstrap
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          test -z "$existing"
+          ref="$(git ls-remote origin "refs/tags/$TAG")"
+          if [[ -z "$ref" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --title "TarkSutra v0.1.0-preview.1 (Linux x86-64)" --notes-file docs/PREVIEW-RELEASE.md
+          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          check="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq ".draft and .prerelease and (.assets | length == 0) and (.tag_name == \"$TAG\")")"
+          test "$check" = true
+          printf 'draft_id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+      - name: Source bootstrap stages 0 and 1
+        id: bootstrap
         timeout-minutes: 330
-        run: ./bootstrap.sh
+        run: bash tools/split_bootstrap.sh first
+      - name: Verify free cache limit and available allowance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if limit="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/storage-limit" --jq .max_cache_size_gb 2>"$RUNNER_TEMP/cache-limit.error")"; then
+            :
+          elif grep -Fxq 'gh: Please ensure your account has a valid payment method on file to access this service. (HTTP 402)' "$RUNNER_TEMP/cache-limit.error"; then
+            # GitHub documents custom limits as payment-method opt-in, and 10 GB is included.
+            # https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+            limit=10
+            echo "Exact no-payment-method response; documented default cap applies."
+          else
+            cat "$RUNNER_TEMP/cache-limit.error" >&2
+            exit 1
+          fi
+          used="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes)"
+          [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]
+          (( limit > 0 && limit <= 10 && used + 536870912 < limit * 1000000000 && used + 536870912 < 9000000000 ))
+          echo "Cache capped at $limit GB; active usage $used bytes; checkpoint capped at 512 MiB."
+
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: rattle/build/stage1/bootstrap
+          key: ${{ env.CHECKPOINT_KEY }}
+  release:
+    needs: first
+    runs-on: ubuntu-24.04
+    timeout-minutes: 220
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify pinned checkout and release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
+          test ! -e rattle/build/stage1/bootstrap
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: checkpoint
+        with:
+          path: rattle/build/stage1/bootstrap
+          key: ${{ env.CHECKPOINT_KEY }}
+          fail-on-cache-miss: true
+      - name: Verify exact checkpoint before running
+        env:
+          CACHE_HIT: ${{ steps.checkpoint.outputs.cache-hit }}
+          STAGE1_SHA: ${{ needs.first.outputs.stage1_sha }}
+        run: |
+          test "$CACHE_HIT" = true
+          test -n "$STAGE1_SHA"
+          bash tools/split_bootstrap.sh verify rattle/build/stage1/bootstrap "$STAGE1_SHA"
+      - name: Prepare pinned toolchain
+        working-directory: antt
+        run: |
+          nproc
+          free -h
+          df -h .
+          grep -m1 -w avx2 /proc/cpuinfo >/dev/null
+          rustup target add x86_64-unknown-linux-musl
+          rustc --version
+          rustc --print sysroot
+          find "$(rustc --print sysroot)" -name COPYRIGHT-library.html -print -quit | grep .
+          # Read the pinned Rust build configuration, never execute it.
+          curl --fail --silent --show-error --location --retry 3 https://raw.githubusercontent.com/rust-lang/rust/d453bdd8f/src/ci/docker/scripts/musl.sh -o "$RUNNER_TEMP/rust-musl.sh"
+          grep -Fx "MUSL=musl-1.2.5" "$RUNNER_TEMP/rust-musl.sh"
+          curl --fail --silent --show-error --location --retry 3 https://musl.libc.org/releases/musl-1.2.5.tar.gz -o "$RUNNER_TEMP/musl.tar.gz"
+          printf "%s  %s\n" a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 "$RUNNER_TEMP/musl.tar.gz" | sha256sum -c -
+          tar -xOzf "$RUNNER_TEMP/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$RUNNER_TEMP/musl-COPYRIGHT"
+          test -s "$RUNNER_TEMP/musl-COPYRIGHT"
+
+      - name: Replay stage 0 and bootstrap stages 2 through 5
+        env:
+          STAGE1_SHA: ${{ needs.first.outputs.stage1_sha }}
+          GENERATED_SHA: ${{ needs.first.outputs.generated_sha }}
+        timeout-minutes: 180
+        run: bash tools/split_bootstrap.sh last
       - name: Reproduce verified compiler and smoke-test
         working-directory: rattle
         timeout-minutes: 20
@@ -72,21 +200,31 @@ jobs:
           cd dist
           sha256sum -c SHA256SUMS
           tar -tzf tarksutra-linux-x86_64.tar.gz | grep -Fx tarksutra-linux-x86_64/rattle
+          tar -tzf tarksutra-linux-x86_64.tar.gz | grep -Fx tarksutra-linux-x86_64/tarksutra-compiler
           mkdir test-extraction
           tar -xzf tarksutra-linux-x86_64.tar.gz -C test-extraction
           test -x test-extraction/tarksutra-linux-x86_64/rattle
           test-extraction/tarksutra-linux-x86_64/rattle --help
+          test-extraction/tarksutra-linux-x86_64/tarksutra-compiler --help
+          cmp test-extraction/tarksutra-linux-x86_64/{rattle,tarksutra-compiler}
+
       - name: Publish tested research prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ needs.first.outputs.draft_id }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite it." >&2
-            exit 1
-          fi
-          gh release create "$TAG" dist/tarksutra-linux-x86_64.tar.gz dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
-            --title "TarkSutra v0.1.0-preview.1 (Linux x86-64)" \
-            --notes-file docs/PREVIEW-RELEASE.md
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          [[ "$DRAFT_ID" =~ ^[0-9]+$ ]]
+          latest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          test "$latest" = "$DRAFT_ID"
+          check="$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq ".draft and .prerelease and (.assets | length == 0) and (.tag_name == \"$TAG\")")"
+          test "$check" = true
+          gh release upload "$TAG" dist/tarksutra-linux-x86_64.tar.gz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          check="$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" --jq '.draft and .prerelease and ([.assets[].name] | sort == ["SHA256SUMS","tarksutra-linux-x86_64.tar.gz"])')"
+          test "$check" = true
+          mkdir "$RUNNER_TEMP/release-check"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-check" --pattern "tarksutra-linux-x86_64.tar.gz" --pattern SHA256SUMS
+          cmp dist/tarksutra-linux-x86_64.tar.gz "$RUNNER_TEMP/release-check/tarksutra-linux-x86_64.tar.gz"
+          cmp dist/SHA256SUMS "$RUNNER_TEMP/release-check/SHA256SUMS"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
