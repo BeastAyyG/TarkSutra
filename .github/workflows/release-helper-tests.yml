@@ -1,0 +1,54 @@
+name: Release split helper tests
+on:
+  pull_request:
+    paths:
+      - 'tools/split_bootstrap.sh'
+      - 'tools/package_preview.py'
+      - '.github/workflows/release-preview.yml'
+      - '.github/workflows/release-helper-tests.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Shell syntax and checkpoint verification
+        shell: bash
+        run: |
+          bash -n tools/split_bootstrap.sh
+          python3 -m py_compile tools/package_preview.py
+          scratch="$(mktemp -d)"
+          printf 'original' > "$scratch/checkpoint"
+          chmod +x "$scratch/checkpoint"
+          sha="$(bash tools/split_bootstrap.sh digest "$scratch/checkpoint")"
+          test "$sha" = "$(sha256sum "$scratch/checkpoint" | cut -d' ' -f1)"
+          bash tools/split_bootstrap.sh verify "$scratch/checkpoint" "$sha"
+          printf 'tampered' >> "$scratch/checkpoint"
+          if bash tools/split_bootstrap.sh verify "$scratch/checkpoint" "$sha"; then exit 1; fi
+          if bash tools/split_bootstrap.sh verify "$scratch/checkpoint" ""; then exit 1; fi
+          ln -s checkpoint "$scratch/symlink"
+          if bash tools/split_bootstrap.sh digest "$scratch/symlink"; then exit 1; fi
+          chmod -x "$scratch/checkpoint"
+          if bash tools/split_bootstrap.sh digest "$scratch/checkpoint"; then exit 1; fi
+          truncate -s 536870913 "$scratch/big"
+          chmod +x "$scratch/big"
+          if bash tools/split_bootstrap.sh digest "$scratch/big"; then exit 1; fi
+  cache-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Read configured free cache cap (no mutations)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          limit="$(gh api "repos/$GITHUB_REPOSITORY/actions/cache/storage-limit" --jq .max_cache_size_gb)"
+          used="$(gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes)"
+          [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]
+          (( limit > 0 && limit <= 10 && used + 536870912 < limit * 1000000000 && used + 536870912 < 9000000000 ))
+          echo "Verified free cache cap $limit GB and active usage $used bytes."

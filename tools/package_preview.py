@@ -47,6 +47,8 @@ def main():
         raise ValueError("No freshly bootstrapped compiler executable")
     shutil.copy2(compiler, bundle / "rattle")
     (bundle / "rattle").chmod(0o755)
+    shutil.copy2(bundle / "rattle", bundle / "tarksutra-compiler")
+    (bundle / "tarksutra-compiler").chmod(0o755)
     for name in ("LICENSE", "NOTICE"):
         copy_inside(root / name, root, bundle / name)
     files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).split(b"\0")
