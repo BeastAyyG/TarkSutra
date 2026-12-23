@@ -212,7 +212,9 @@ impl Region {
         #[cfg(windows)]
         // SAFETY: have and want are page-aligned, have < want <= self.len, and the
         // reservation is live and owned by self. Only its sole writer calls this method.
-        unsafe { win32::commit(self.start, have, want)? };
+        unsafe {
+            win32::commit(self.start, have, want)?
+        };
         #[cfg(not(windows))]
         if !MIRI {
             // SAFETY: [start + have, start + want) lies inside this mapping (want <= len), is
