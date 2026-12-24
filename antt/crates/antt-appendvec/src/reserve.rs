@@ -272,6 +272,8 @@ fn errno() -> i32 {
 #[cfg(windows)]
 mod win32 {
     use super::{ReserveError, errno};
+    #[cfg(all(test, target_pointer_width = "64"))]
+    use std::cell::Cell;
     use std::ffi::c_void;
     use std::mem::MaybeUninit;
     use std::ptr::{NonNull, null_mut};
@@ -281,6 +283,34 @@ mod win32 {
     const MEM_RELEASE: u32 = 0x8000;
     const PAGE_NOACCESS: u32 = 0x01;
     const PAGE_READWRITE: u32 = 0x04;
+
+    // One-shot refusal and real-release observation are per test thread and
+    // compiled out of every non-test build. No ambient memory exhaustion.
+    #[cfg(all(test, target_pointer_width = "64"))]
+    std::thread_local! {
+        static FAIL_NEXT_COMMIT: Cell<Option<i32>> = const { Cell::new(None) };
+        static RELEASE_TRACE: Cell<Option<(usize, usize, i32)>> = const { Cell::new(None) };
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(super) fn fail_next_commit(error: i32) {
+        FAIL_NEXT_COMMIT.set(Some(error));
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(super) fn start_release_trace() {
+        RELEASE_TRACE.set(Some((0, 0, 0)));
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(super) fn release_trace() -> (usize, usize, i32) {
+        RELEASE_TRACE.get().expect("release trace not started")
+    }
+
+    #[cfg(all(test, target_pointer_width = "64"))]
+    pub(super) fn finish_release_trace() -> (usize, usize, i32) {
+        RELEASE_TRACE.take().expect("release trace not started")
+    }
 
     // SYSTEM_INFO from sysinfoapi.h. The initial union occupies one DWORD;
     // no member of that union is read.
@@ -330,6 +360,10 @@ mod win32 {
         // reservation and nonempty. VirtualAlloc commits pages in place, without moving or
         // changing the contents of adjacent committed pages.
         let address = unsafe { start.as_ptr().add(have).cast::<c_void>() };
+        #[cfg(all(test, target_pointer_width = "64"))]
+        if let Some(error) = FAIL_NEXT_COMMIT.take() {
+            return Err(error);
+        }
         // SAFETY: same interval as above. MEM_COMMIT alone cannot allocate a new reservation.
         let p = unsafe { VirtualAlloc(address, want - have, MEM_COMMIT, PAGE_READWRITE) };
         if p.is_null() {
@@ -347,18 +381,26 @@ mod win32 {
         // and releases all reserved and committed pages in that reservation.
         let rc = unsafe { VirtualFree(start.as_ptr().cast(), 0, MEM_RELEASE) };
         debug_assert_ne!(rc, 0, "VirtualFree failed: OS error {}", errno());
+        #[cfg(all(test, target_pointer_width = "64"))]
+        if let Some((count, _, _)) = RELEASE_TRACE.get() {
+            RELEASE_TRACE.set(Some((count + 1, start.as_ptr().addr(), rc)));
+        }
     }
 }
 
 #[cfg(all(test, windows, target_pointer_width = "64"))]
 mod windows_tests {
-    use super::{CHUNK, Region, ReserveError, page_size};
+    use super::{CHUNK, Region, ReserveError, page_size, win32};
+    use crate::{AppendVec, AtomicIndex, Full};
     use std::ffi::c_void;
     use std::mem::{MaybeUninit, size_of};
     use std::sync::atomic::Ordering;
 
     const MEM_COMMIT: u32 = 0x1000;
     const MEM_RESERVE: u32 = 0x2000;
+    const MEM_PRIVATE: u32 = 0x20000;
+    const PAGE_READWRITE: u32 = 0x04;
+    const ERROR_COMMITMENT_LIMIT: i32 = 1455;
 
     // MEMORY_BASIC_INFORMATION from winnt.h; 64-bit layout (48 bytes).
     #[repr(C)]
@@ -396,8 +438,23 @@ mod windows_tests {
             )
         };
         assert_eq!(n, size_of::<MemoryBasicInformation>());
-        // SAFETY: exact-size successful VirtualQuery initializes the state field.
-        unsafe { std::ptr::addr_of!((*info.as_ptr()).state).read() }
+        // SAFETY: exact-size successful VirtualQuery initializes state. The
+        // allocation base is defined for reserved and committed pages; the
+        // protection and type assertions apply only to committed pages.
+        unsafe {
+            let state = std::ptr::addr_of!((*info.as_ptr()).state).read();
+            if matches!(state, MEM_RESERVE | MEM_COMMIT) {
+                let base = std::ptr::addr_of!((*info.as_ptr()).allocation_base).read();
+                assert_eq!(base, region.start().as_ptr().cast());
+            }
+            if state == MEM_COMMIT {
+                let protect = std::ptr::addr_of!((*info.as_ptr()).protect).read();
+                let typ = std::ptr::addr_of!((*info.as_ptr()).typ).read();
+                assert_eq!(protect, PAGE_READWRITE);
+                assert_eq!(typ, MEM_PRIVATE);
+            }
+            state
+        }
     }
 
     #[test]
@@ -429,6 +486,88 @@ mod windows_tests {
             assert_eq!(p.read(), 17);
             assert_eq!(p.add(CHUNK).read(), 0);
         }
+    }
+
+    #[test]
+    fn commit_refusal_preserves_frontier_prefix_and_retry() {
+        let page = page_size();
+        let region = Region::reserve(CHUNK + page, 8).unwrap();
+        let p = region.start().as_ptr();
+        region.ensure_writable(1).unwrap();
+        // SAFETY: this test owns the first committed page exclusively.
+        unsafe { p.write(37) };
+        win32::fail_next_commit(ERROR_COMMITMENT_LIMIT);
+        let refusal = region.ensure_writable(CHUNK + 1);
+        assert_eq!(refusal, Err(ERROR_COMMITMENT_LIMIT));
+        assert_eq!(region.writable.load(Ordering::Relaxed), CHUNK);
+        assert_eq!(state(&region, 0), MEM_COMMIT);
+        assert_eq!(state(&region, CHUNK), MEM_RESERVE);
+        // SAFETY: the first page remains committed; do not touch the tail.
+        unsafe { assert_eq!(p.read(), 37) };
+        region.ensure_writable(CHUNK + 1).unwrap();
+        assert_eq!(region.writable.load(Ordering::Relaxed), CHUNK + page);
+        assert_eq!(state(&region, CHUNK), MEM_COMMIT);
+        // SAFETY: both pages are now committed; the new page is zero-filled.
+        unsafe {
+            assert_eq!(p.read(), 37);
+            assert_eq!(p.add(CHUNK).read(), 0);
+        }
+    }
+
+    #[test]
+    fn writer_refusal_does_not_consume_or_publish_slots() {
+        let (vec, mut writer) = AppendVec::<u64>::with_capacity(2).unwrap();
+        let mut reader = vec.reader();
+        let errno = ERROR_COMMITMENT_LIMIT;
+        let error = Full::Commit { errno };
+        win32::fail_next_commit(ERROR_COMMITMENT_LIMIT);
+        assert_eq!(writer.push(1), Err(error));
+        win32::fail_next_commit(ERROR_COMMITMENT_LIMIT);
+        assert_eq!(writer.extend_from_slice(&[1, 2]), Err(error));
+        assert_eq!(writer.used(), 0);
+        assert_eq!(writer.published(), 0);
+        assert!(reader.is_empty());
+        assert_eq!(writer.push(1), Ok(0));
+        assert_eq!(writer.extend_from_slice(&[2]), Ok(1));
+        writer.publish();
+        reader.refresh();
+        assert_eq!(reader.slice(0, 2), &[1, 2]);
+    }
+
+    #[test]
+    fn index_commit_refusal_releases_the_reservation() {
+        win32::start_release_trace();
+        win32::fail_next_commit(ERROR_COMMITMENT_LIMIT);
+        let result = AtomicIndex::with_capacity(16);
+        let expected = ReserveError::CommitRefused {
+            bytes: AtomicIndex::slots_for(16) * 8,
+            errno: ERROR_COMMITMENT_LIMIT,
+        };
+        assert!(matches!(result, Err(error) if error == expected));
+        let (count, base, rc) = win32::finish_release_trace();
+        assert_eq!(count, 1);
+        assert_ne!(base, 0);
+        assert_ne!(rc, 0);
+    }
+
+    #[test]
+    fn release_waits_for_last_owner_and_succeeds_once() {
+        let (vec, mut writer) = AppendVec::<u8>::with_capacity(1).unwrap();
+        let base = vec.region.start().as_ptr().addr();
+        writer.push(17).unwrap();
+        writer.publish();
+        let reader = vec.reader();
+        win32::start_release_trace();
+        drop(vec);
+        assert_eq!(win32::release_trace().0, 0);
+        drop(writer);
+        assert_eq!(win32::release_trace().0, 0);
+        assert_eq!(reader.get(0), 17);
+        drop(reader);
+        let (count, released_base, rc) = win32::finish_release_trace();
+        assert_eq!(count, 1);
+        assert_eq!(released_base, base);
+        assert_ne!(rc, 0);
     }
 
     #[test]
