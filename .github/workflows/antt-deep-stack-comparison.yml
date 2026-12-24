@@ -1,0 +1,173 @@
+name: Focused AnTT deep stack comparison
+on:
+  push:
+    branches:
+      - diagnostics/antt-deep-stack-comparison
+    paths:
+      - .github/workflows/antt-deep-stack-comparison.yml
+permissions:
+  contents: read
+concurrency:
+  group: antt-deep-stack-comparison
+  cancel-in-progress: false
+jobs:
+  exact-depth:
+    name: depth - ${{ matrix.pin }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pin: original-base
+            sha: 4a080c05bc9a72d5e3b1ca5336e931dd82165079
+          - pin: failed-pr6-merge
+            sha: 7dc8561aa5ce2754d4f034e6fd5333928213a236
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      DEVLOOP_TEST_POOL: 1
+      RUST_TEST_THREADS: 1
+      FMT_CHECK: 1
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Verify exact source and original environment
+        env:
+          EXPECTED_SHA: ${{ matrix.sha }}
+        working-directory: antt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+          test "$(git hash-object crates/antt-elab/src/tests/modules.rs)" = 5543f5e93790cda1d3ce20f4c879e182d615d4f0
+          test "$(git hash-object Cargo.lock)" = ea385ff15b282b24dc43e396b44bb9dab0989c52
+          test "$(git hash-object Cargo.toml)" = 5a1fdc7b088af909f62f3b63189ad698366e2e00
+          test "$(git hash-object rust-toolchain.toml)" = ba379900e46b7ded6b5279b0eaf7bc020601f5c5
+          if [[ -n "${RUSTFLAGS+x}${CARGO_ENCODED_RUSTFLAGS+x}" ]]; then
+            echo "Rust flags override original profile"; exit 2
+          fi
+          git rev-parse HEAD
+          rustc -Vv
+          rustc --version | grep -F 'rustc 1.99.0-nightly (d453bdd8f 2026-08-14)'
+          cargo -V
+          uname -a
+          nproc
+          free -h
+          df -h .
+          ulimit -a
+          printf 'RUST_MIN_STACK=%s\n' "${RUST_MIN_STACK-<unset>}"
+          grep -A 9 '^\[profile.dev\]' Cargo.toml
+          echo 'Isolated exact package lib target; not original whole-workspace feature/process/order gate.'
+      - name: Original unmodified assertion, then diagnosis only on matching failure
+        working-directory: antt
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/stack-depth/target"
+          export CARGO_BUILD_BUILD_DIR="$RUNNER_TEMP/stack-depth/build"
+          export ANTT_CACHE_DIR="$RUNNER_TEMP/stack-depth/antt-cache"
+          TEST='tests::modules::a_declaration_keyed_inside_many_blocks_does_not_overflow_the_stack'
+          CACHE_REPORT="$RUNNER_TEMP/stack-depth-cargo.json"
+          original_log="$RUNNER_TEMP/stack-depth-original.log"
+          diagnostic_log="$RUNNER_TEMP/stack-depth-diagnostic.log"
+          mkdir -p "$ANTT_CACHE_DIR"
+          build_program() {
+            if ! cargo test --locked -p antt-elab --lib --no-run --message-format=json-render-diagnostics > "$CACHE_REPORT"; then
+              python3 - "$CACHE_REPORT" <<'PY'
+          import json, sys
+          for line in open(sys.argv[1]):
+              try:
+                  data = json.loads(line)
+              except ValueError:
+                  continue
+              if data.get("reason") == "compiler-message":
+                  print(data["message"].get("rendered", ""))
+          PY
+              return 2
+            fi
+            PROGRAM="$(python3 - "$CACHE_REPORT" <<'PY'
+          import json, sys
+          choices = []
+          for line in open(sys.argv[1]):
+              try:
+                  data = json.loads(line)
+              except ValueError:
+                  continue
+              if (data.get("reason") == "compiler-artifact" and data.get("executable")
+                  and data["target"]["name"] == "antt_elab" and data["profile"]["test"]):
+                  choices.append(data["executable"])
+          assert len(set(choices)) == 1, choices
+          print(choices[0])
+          PY
+          )"
+            test -x "$PROGRAM"
+            sha256sum "$PROGRAM"
+          }
+          run_exact() {
+            local log="$1" rc
+            set +e
+            (
+              cd crates/antt-elab
+              export CARGO_MANIFEST_DIR="$PWD"
+              timeout 900 "$PROGRAM" "$TEST" --exact --test-threads=1 --nocapture </dev/null
+            ) 2>&1 | tee "$log"
+            rc="${PIPESTATUS[0]}"
+            set -e
+            echo "test exit status: $rc"
+            grep -Fq 'running 1 test' "$log" || { echo 'did not run exactly one test'; return 2; }
+            return "$rc"
+          }
+          build_program
+          if run_exact "$original_log"; then
+            grep -Fq 'test result: ok. 1 passed; 0 failed' "$original_log"
+            echo 'ORIGINAL EXACT ASSERTION PASS'
+            exit 0
+          else
+            original_rc=$?
+            echo "ORIGINAL EXACT ASSERTION exit=$original_rc"
+          fi
+          if [[ "$original_rc" != 101 ]] || ! grep -Fq 'f should find too little stack inside the blocks' "$original_log"; then
+            echo 'Original did not reproduce the specific assertion; no instrumentation attempted.'
+            exit "$original_rc"
+          fi
+          echo 'Exact original failure reproduced. Add diagnostic-only parent-thread observations in this disposable checkout; original assertions and stack unchanged.'
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("crates/antt-elab/src/tests/modules.rs")
+          text = path.read_text()
+          start = text.index("fn a_declaration_keyed_inside_many_blocks_does_not_overflow_the_stack() {")
+          end = text.index("\n}\n", start)
+          original = text[start:end]
+          old = '        inside_blocks(STACK, blocks, &format!("abbrev f : N\\nf = {f}\\n\\n"), &t)'
+          new = '''        let result = inside_blocks(STACK, blocks, &format!("abbrev f : N\\nf = {f}\\n\\n"), &t);
+                  eprintln!("depth-probe blocks={blocks} deep={deep} admitted={} origin={:.300} diagnostics={}", result.1, result.0, result.2.len());
+                  for finding in result.2.iter().take(3) {
+                      eprintln!("depth-probe finding={finding:.400}");
+                  }
+                  result'''
+          assert original.count(old) == 1
+          changed = original.replace(old, new)
+          assert changed.count("const STACK: usize = 64 << 20;") == 1
+          assert changed.count("f should find too little stack inside the blocks") == 1
+          assert changed.count("assert!(") == original.count("assert!(")
+          path.write_text(text[:start] + changed + text[end:])
+          PY
+          git diff --check
+          test "$(git diff --name-only)" = 'crates/antt-elab/src/tests/modules.rs' || test "$(git diff --name-only)" = 'antt/crates/antt-elab/src/tests/modules.rs'
+          git diff -- crates/antt-elab/src/tests/modules.rs
+          # No change to the production stack check and no elevated budget.
+          # Adding eprintln can still perturb Rust code generation; this run
+          # is diagnostic only and cannot make the original pass.
+          build_program
+          if run_exact "$diagnostic_log"; then
+            echo 'Instrumented run passed; instrumentation may change codegen.'
+          else
+            echo "Instrumented run exit=$?; inspect depth-probe lines."
+          fi
+          echo 'Original assertion still counted as failure.'
+          exit "$original_rc"
