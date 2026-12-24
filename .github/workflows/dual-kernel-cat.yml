@@ -45,14 +45,50 @@ jobs:
           rm -rf "$RUNNER_TEMP/preview"
           bazel --version
           bazel build --define checked=off --jobs=2 //tests/programs/cat
-          bootstrap/recheck/caches.sh tests/programs/cat > "$RUNNER_TEMP/cat-caches.txt"
+          # Cache setup diagnostics: cat has default logic; unlike the compiler,
+          # it need not build a compiler/*logic target. Keep the required Linux
+          # logic and upstream crate ordering unchanged.
+          bin=$(realpath bazel-bin)
+          test -d "$bin/bazel/checked_linux_logic" || { echo 'Required checked Linux logic is missing'; exit 1; }
+          bazel aquery --define checked=off --output=text 'mnemonic("RattleVerdict", //tests/programs/cat:cat)' > "$RUNNER_TEMP/cat-verdict-action.txt"
+          grep -oF 'bazel/checked_linux_logic' "$RUNNER_TEMP/cat-verdict-action.txt"
+          grep -oF 'tests/programs/cat/cat.verdict.cache' "$RUNNER_TEMP/cat-verdict-action.txt"
+          compiler_logic=()
+          shopt -s nullglob
+          compiler_logic=("$bin"/compiler/*logic)
+          shopt -u nullglob
+          printf 'Compiler logic directories matched: %s\n' "${#compiler_logic[@]}"
+          printf 'Required Linux logic: %s\n' "$bin/bazel/checked_linux_logic"
+          old_status=0
+          bootstrap/recheck/caches.sh tests/programs/cat > "$RUNNER_TEMP/cat-caches-original.txt" || old_status=$?
+          printf 'Original cache collector exit=%s\n' "$old_status"
+          cat "$RUNNER_TEMP/cat-caches-original.txt"
+          if [ "$old_status" -ne 0 ]; then
+            # ls exits 2 on an unmatched compiler glob. Do not suppress any
+            # different failure or missing required input.
+            test "$old_status" -eq 2 && test "${#compiler_logic[@]}" -eq 0 || { echo 'Unexpected original cache collector failure'; exit 1; }
+          fi
+          # Only the optional unmatched glob disappears. The original pinned
+          # script itself remains unchanged, and any absent required literal
+          # checked_linux_logic path still fails.
+          bash -O nullglob bootstrap/recheck/caches.sh tests/programs/cat > "$RUNNER_TEMP/cat-caches.txt"
+          if [ "$old_status" -eq 0 ]; then
+            cmp "$RUNNER_TEMP/cat-caches-original.txt" "$RUNNER_TEMP/cat-caches.txt"
+          fi
           cat "$RUNNER_TEMP/cat-caches.txt"
           test -s "$RUNNER_TEMP/cat-caches.txt"
-          grep -Eq '/cat\.verdict\.cache$' "$RUNNER_TEMP/cat-caches.txt"
+          test "$(head -n 1 "$RUNNER_TEMP/cat-caches.txt")" = "$bin/bazel/checked_linux_logic"
+          verdict="$bin/tests/programs/cat/cat.verdict.cache"
+          test "$(tail -n 1 "$RUNNER_TEMP/cat-caches.txt")" = "$verdict"
           while IFS= read -r cache; do
-            test -d "$cache"
-            test -z "$(find "$cache" ! -type f ! -type d -print -quit)"
+            case "$cache" in "$bin"/*) ;; *) echo "Cache outside Bazel bin: $cache"; exit 1;; esac
+            test -d "$cache" || { echo "Missing cache: $cache"; exit 1; }
+            special=$(find "$cache" ! -type f ! -type d -print -quit)
+            test -z "$special" || { echo "Special path in cache: $special"; exit 1; }
           done < "$RUNNER_TEMP/cat-caches.txt"
+          test -n "$(find "$verdict" -maxdepth 1 -type f -name 'Program*.oantt' -print -quit)"
+          test -n "$(find "$verdict" -maxdepth 1 -type f -name 'Quoted*.oantt' -print -quit)"
+          echo 'Original cache collector order and required verdict files validated.'
           sha256sum bazel-bin/tests/programs/cat/cat
           bazel shutdown
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
