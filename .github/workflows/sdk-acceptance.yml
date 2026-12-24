@@ -1,0 +1,109 @@
+name: TarkSutra SDK real release acceptance
+on:
+  pull_request:
+    paths:
+      - 'tools/tarksutra.py'
+      - 'tools/sdk_acceptance.py'
+      - '.github/workflows/sdk-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  TAG: v0.1.0-preview.1
+  SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+  ARCHIVE_SHA: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
+  COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+jobs:
+  public-release-required:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require published release metadata (fail, never green-skip)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Read-only repository token is used only for the fixed API endpoint,
+          # without redirect forwarding. Actual asset downloads below are public.
+          if ! curl -fsS --retry 2 --proto '=https' --proto-redir '=https' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -D "$RUNNER_TEMP/release.headers" \
+            "https://api.github.com/repos/BeastAyyG/TarkSutra/releases/tags/$TAG" \
+            > "$RUNNER_TEMP/release.json"; then
+            # Do not print the request header or response body.
+            grep -Ei '^(HTTP/|x-ratelimit-(remaining|reset):|retry-after:)' "$RUNNER_TEMP/release.headers" || true
+            echo 'Published release metadata unavailable. This blocks acceptance, not a proof failure.'
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          release = json.loads((Path(os.environ["RUNNER_TEMP"]) / "release.json").read_text())
+          if not (release["tag_name"] == os.environ["TAG"] and release["draft"] is False
+                  and release["prerelease"] is True
+                  and {a["name"] for a in release["assets"]} == {"tarksutra-linux-x86_64.tar.gz", "SHA256SUMS"}):
+              raise SystemExit("Unexpected release status or asset roster")
+          PY
+  actual-sdk:
+    needs: public-release-required
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [positive, negative, quickstart]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: v0.1.0-preview.1
+          path: source
+          persist-credentials: false
+      - name: Download and verify public compiler and pinned tag
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          grep -qw avx2 /proc/cpuinfo
+          command -v bazel
+          d="$RUNNER_TEMP/preview-download"
+          mkdir "$d"
+          url="https://github.com/BeastAyyG/TarkSutra/releases/download/$TAG"
+          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' "$url/tarksutra-linux-x86_64.tar.gz" -o "$d/tarksutra-linux-x86_64.tar.gz"
+          curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' "$url/SHA256SUMS" -o "$d/SHA256SUMS"
+          (
+            cd "$d"
+            printf '%s  %s\n' "$ARCHIVE_SHA" tarksutra-linux-x86_64.tar.gz | sha256sum -c -
+            sha256sum --strict -c SHA256SUMS
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER_SHA" tarksutra-linux-x86_64/rattle | sha256sum -c -
+            cmp tarksutra-linux-x86_64/rattle tarksutra-linux-x86_64/tarksutra-compiler
+          )
+          mkdir -p source/rattle/build
+          install -m 755 "$d/tarksutra-linux-x86_64/rattle" source/rattle/build/rattle
+      - name: Actual SDK acceptance on fresh external source and output
+        if: matrix.case != 'quickstart'
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          python3 tooling/tools/sdk_acceptance.py --toolchain source --scratch "$RUNNER_TEMP/sdk-acceptance" --case "$CASE"
+      - name: Fresh-install release quickstart (documented cat sample)
+        if: matrix.case == 'quickstart'
+        working-directory: source/rattle
+        run: |
+          "$RUNNER_TEMP/preview-download/tarksutra-linux-x86_64/tarksutra-compiler" --help
+          "$RUNNER_TEMP/preview-download/tarksutra-linux-x86_64/rattle" --help
+          build/rattle --help
+          printf 'hello TarkSutra\n' | bazel run //tests/programs/cat > "$RUNNER_TEMP/cat.stdout"
+          printf 'hello TarkSutra\n' > "$RUNNER_TEMP/cat.expected"
+          cmp "$RUNNER_TEMP/cat.expected" "$RUNNER_TEMP/cat.stdout"
+          cat "$RUNNER_TEMP/cat.stdout"
+          echo 'Actual public release quickstart PASSED (Linux x86-64; exact output).'
+      - name: Print final report if available (no artifact storage)
+        if: always() && matrix.case != 'quickstart'
+        run: |
+          report="$RUNNER_TEMP/sdk-acceptance/result/report.json"
+          if test -f "$report"; then cat "$report"; fi
