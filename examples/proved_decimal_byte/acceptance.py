@@ -39,6 +39,45 @@ def expected(byte):
     raw = bytes([byte])
     return int(raw) if raw.isdigit() else 255
 
+# Pin the three explicit obligations: mutation coverage must not silently pass
+# if one is deleted or replaced with a weaker contract.
+CONTRACT = """#[total]
+fn decode_decimal(x: u8) -> u8
+    ensures { x < 48 → result ≡ 255 }
+    ensures { 58 ≤ x → result ≡ 255 }
+    ensures { 48 ≤ x → x < 58 → result + 48 ≡ x }
+"""
+MUTATIONS = (
+    ("digit-off-by-one", "        x - 48\n", "        x - 47\n", 3),
+    ("low-sentinel", "    if x < 48 {\n        255\n", "    if x < 48 {\n        254\n", 1),
+    ("high-sentinel", "    } else {\n        255\n    }\n}", "    } else {\n        254\n    }\n}", 2),
+)
+
+
+def independent_mutations(good):
+    require(good.count(CONTRACT) == 1, "exact decoder contract changed or missing")
+    for name, anchor, replacement, clause in MUTATIONS:
+        require(good.count(anchor) == 1, f"{name}: mutation anchor absent or duplicated")
+        # Every mutant starts from the unmodified positive source, changing
+        # only one branch. The exact contract and harness are unchanged.
+        bad = good.replace(anchor, replacement, 1)
+        require(bad != good and bad.count(CONTRACT) == 1, f"{name}: invalid source mutation")
+        yield name, bad, clause
+
+
+def refused_contract(code, output, clause):
+    # A failing build alone is not evidence. Require the actual theorem
+    # action, its named decoder diagnostic, and the expected named goal.
+    return (
+        code != 0
+        and "Checking the theorem of //:program failed" in output
+        and "RattleTheorem" in output
+        and "`decode_decimal` has goals that its tactic doesn't prove" in output
+        and f"goal returns-clause-unnamed-{clause}," in output
+        and f"decode_decimal-returns-clause-unnamed-{clause}-goal" in output
+    )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--toolchain", type=Path, required=True)
@@ -60,7 +99,7 @@ def main():
     (work / "proofs").mkdir()
     source = work / "src/main.rt"
     good = SOURCE.read_text(encoding="utf-8")
-    require(good.count("x - 48") == 1, "mutation anchor absent or duplicated")
+    mutants = list(independent_mutations(good))
     source.write_text(good, encoding="utf-8")
     (work / "BUILD.bazel").write_text(BUILD, encoding="utf-8")
     (work / "proofs/Lib.antt").write_text(PROOF, encoding="utf-8")
@@ -84,13 +123,16 @@ def main():
         eof = subprocess.run([elf], input=b"", capture_output=True, timeout=5)
         require((eof.returncode, eof.stdout, eof.stderr) == (254, b"", b""), "EOF handling")
         print("PASS: 256 exhaustive ASCII byte oracle cases + EOF", flush=True)
-        # The positive executable is never used for the negative case.
-        source.write_text(good.replace("x - 48", "x - 47"), encoding="utf-8")
-        print("MUTATED SOURCE", digest(source), flush=True)
-        code, output = build(prefix, work, scratch / "invalid.log")
-        require(code != 0 and "`decode_decimal` has goals that its tactic doesn't prove" in output,
-                "negative must fail at the unchanged decoder contract, not setup/syntax")
-        print("PASS: off-by-one mutation rejected by actual proof checker; no negative executable used.")
+        # The positive executable is never used for any negative case.
+        for name, bad, clause in mutants:
+            source.write_text(bad, encoding="utf-8")
+            print("MUTATED SOURCE", name, digest(source), flush=True)
+            code, output = build(prefix, work, scratch / f"invalid-{name}.log")
+            require(refused_contract(code, output, clause),
+                    f"{name}: negative must fail at unchanged decoder contract clause {clause}, not setup/syntax")
+            print(f"PASS: {name} rejected by actual proof checker at clause {clause}; no negative executable used.",
+                  flush=True)
+        print("PASS: all three independent contract mutations rejected.", flush=True)
     finally:
         subprocess.run(prefix + ["shutdown"], cwd=work, timeout=60, check=False)
 
