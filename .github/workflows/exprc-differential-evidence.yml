@@ -1,0 +1,129 @@
+name: Focused released exprc differential evidence
+on:
+  push:
+    branches: [diagnostics/exprc-differential]
+    paths: ['.github/workflows/exprc-differential-evidence.yml']
+permissions:
+  contents: read
+concurrency:
+  group: exprc-differential-evidence
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  released-exprc-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TOOLING_SHA: ce99903f5837ba6b195241f16f962a020d0a9b6a
+      TAG: v0.1.0-preview.1
+      SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+      COMPILER_SHA256: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+      ARCHIVE_SHA256: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
+      SUMS_SHA256: 225a40e8c132099d4a8cf534535c326825100fa58db3420724cf411714daa0cd
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ce99903f5837ba6b195241f16f962a020d0a9b6a
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: v0.1.0-preview.1
+          path: source
+          persist-credentials: false
+      - name: Verify exact tooling, source and released compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git -C tooling rev-parse HEAD)" = "$TOOLING_SHA"
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE_SHA"
+          test -z "$(git -C tooling status --porcelain)"
+          test -z "$(git -C source status --porcelain)"
+          git -C tooling rev-parse HEAD
+          git -C source rev-parse HEAD
+          printf '%s  %s\n' '707b8cebaddcac2bf2a6a170a764faf515f481acb07c48bcea9e28d36f950181' tooling/tools/benchmark_preview.py | sha256sum -c -
+          printf '%s  %s\n' 'e9e81808ef54065690830eaf8336d30bcc9b3b7a91787dc7a0662b43f1fa0e3e' tooling/tools/test_benchmark_preview.py | sha256sum -c -
+          mkdir "$RUNNER_TEMP/preview-download"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/preview-download" --pattern 'tarksutra-linux-x86_64.tar.gz' --pattern SHA256SUMS
+          (
+            cd "$RUNNER_TEMP/preview-download"
+            printf '%s  %s\n' "$SUMS_SHA256" SHA256SUMS | sha256sum -c -
+            printf '%s  %s\n' "$ARCHIVE_SHA256" tarksutra-linux-x86_64.tar.gz | sha256sum -c -
+            sha256sum -c SHA256SUMS
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER_SHA256" tarksutra-linux-x86_64/rattle | sha256sum -c -
+          )
+          mkdir -p source/rattle/build
+          install -m 755 "$RUNNER_TEMP/preview-download/tarksutra-linux-x86_64/rattle" source/rattle/build/rattle
+          nproc
+          free -h
+          df -h .
+          grep -m1 'model name' /proc/cpuinfo
+      - name: Rerun exact tooling unit checks
+        run: python3 -m unittest discover -s tooling/tools -p test_benchmark_preview.py -v
+      - name: Execute only exprc benchmark and differential oracle
+        run: |
+          python3 tooling/tools/benchmark_preview.py --repo source --suite exprc \
+            --output "$RUNNER_TEMP/tarksutra-benchmark" --source-commit "$SOURCE_SHA" \
+            --compiler-sha256 "$COMPILER_SHA256" --jobs 2 --repeats 5 --build-seconds 2400 --run-seconds 120
+      - name: Verify exact complete corpus accounting
+        run: |
+          python3 - "$RUNNER_TEMP/tarksutra-benchmark" <<'PY'
+          import hashlib,json,pathlib,sys
+          p=pathlib.Path(sys.argv[1])
+          report=json.loads((p/'report.json').read_text())
+          assert report['status']=='passed',report
+          assert report['commit']=='249675a02b25415ae6456af04810283c08f3bc27',report
+          assert report['compiler_sha256']=='f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75',report
+          assert report['benchmark_script_sha256']=='707b8cebaddcac2bf2a6a170a764faf515f481acb07c48bcea9e28d36f950181',report
+          assert report['proof_mode']=='checked=off (fresh checks; not --unproved)',report
+          oracle=report['exprc_runtime_oracle']
+          assert oracle['status']=='passed',oracle
+          assert (oracle['cases'],oracle['positive_cases'],oracle['negative_cases'])==(1127,1117,10),oracle
+          assert (oracle['attempted'],oracle['passed'],oracle['failed'])==(1127,1127,0),oracle
+          digest=lambda x:hashlib.sha256(x.read_bytes()).hexdigest()
+          assert digest(p/'exprc-corpus-manifest.json')==oracle['manifest_sha256']=='6fa1e1a45a85861374ff157b8df742391965b38b81e9fe6e98ef9a11d1c25629'
+          results=p/'exprc-corpus-results.jsonl'
+          assert digest(results)==oracle['results_sha256']
+          rows=[json.loads(x) for x in results.read_text().splitlines()]
+          manifest=json.loads((p/'exprc-corpus-manifest.json').read_text())
+          assert len(rows)==len(manifest)==1127
+          empty_sha=hashlib.sha256(b'').hexdigest()
+          usage_sha=hashlib.sha256(b'usage: echo 1 2 add 7 mul neg | cli > program\nIt takes signed 64-bit integers and neg, not, add, sub, mul, and, or, xor.\n').hexdigest()
+          for expected,row in zip(manifest,rows):
+              assert all(row[k]==v for k,v in expected.items()),row
+              assert row['status']=='passed' and row['observed_compile_exit']==expected['compile_exit'],row
+              if expected['compile_exit']==0:
+                  assert row['observed_run_exit']==0 and row['observed_stdout_hex']==expected['expected_stdout_hex'],row
+                  assert row['observed_stdout_bytes']==len(bytes.fromhex(expected['expected_stdout_hex'])),row
+                  assert len(row['elf_sha256'])==64,row
+                  assert row['compile_stderr_sha256']==row['runtime_stderr_sha256']==empty_sha,row
+              else:
+                  assert row['observed_stdout_hex']=='' and row['compile_stdout_bytes']==0,row
+                  assert 'observed_run_exit' not in row,row
+                  assert row['compile_stderr_sha256']==usage_sha,row
+          print('Exact complete exprc runtime corpus: 1117 generated ELF executions + 10 malformed-input refusals PASS')
+          PY
+      - name: Print benchmark and corpus evidence (no artifact uploads)
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/tarksutra-benchmark"
+          if test -s "$dir/report.json"; then
+            cat "$dir/report.json"
+          else
+            echo 'No report produced; inspect failed setup/build.'
+          fi
+          if test -s "$dir/exprc-corpus-results.jsonl"; then
+            sha256sum "$dir/exprc-corpus-manifest.json" "$dir/exprc-corpus-results.jsonl"
+            cat "$dir/exprc-corpus-results.jsonl"
+          fi
+          if test -d "$dir"; then
+            for file in "$dir"/*.stderr; do
+              test -f "$file" || continue
+              echo "==== ${file##*/} ===="
+              tail -n 30 "$file"
+            done
+          fi
