@@ -65,17 +65,129 @@ def independent_mutations(good):
         yield name, bad, clause
 
 
+# Match the mathematical obligation, not the compiler-generated goal name.
+# The first clause was actually named "returns" in the pinned checker, while
+# the third was "returns-clause-unnamed-3". No label is guessed for clause 2.
+EXPECTED_GOALS = {
+    1: "x < 48 → result ≡ 255",
+    2: "58 ≤ x → result ≡ 255",
+    3: "48 ≤ x → x < 58 → result + 48 ≡ x",
+}
+_THEOREM_FAILURE = re.compile(
+    r"ERROR: .*BUILD\.bazel:\d+:\d+: Checking the theorem of //:program failed: "
+    r"\(Exit 1\): rattle failed: error executing RattleTheorem command "
+    r"\(from _binary rule target //:program\) .*rattle theorem --crate-name program(?: .*)?"
+)
+_DECODER_REFUSAL = "error: `decode_decimal` has goals that its tactic doesn't prove"
+_GOAL = re.compile(
+    r"\s*goal (returns(?:-[A-Za-z0-9_-]+)?), line \d+\s*:\s*"
+    r"⟦([^⟧]+)⟧ where x = args\.x, result = \S+\s*"
+)
+
+
 def refused_contract(code, output, clause):
-    # A failing build alone is not evidence. Require the actual theorem
-    # action, its named decoder diagnostic, and the expected named goal.
-    return (
-        code != 0
-        and "Checking the theorem of //:program failed" in output
-        and "RattleTheorem" in output
-        and "`decode_decimal` has goals that its tactic doesn't prove" in output
-        and f"goal returns-clause-unnamed-{clause}," in output
-        and f"decode_decimal-returns-clause-unnamed-{clause}-goal" in output
-    )
+    """Accept only one actual decoder theorem failure with its precise goal."""
+    if code != 1 or clause not in EXPECTED_GOALS:
+        return False
+    lines = output.splitlines()
+    # A setup, parser or unrelated theorem error cannot be redeemed by an
+    # isolated goal substring elsewhere in the log. Demand the exact ordered
+    # three error lines from the actual failed program theorem.
+    errors = [(i, s) for i, s in enumerate(lines) if s.startswith(("ERROR:", "error:"))]
+    if len(errors) != 3:
+        return False
+    (_, theorem), (decoder_i, decoder), (end_i, end) = errors
+    if (_THEOREM_FAILURE.fullmatch(theorem) is None
+            or decoder != _DECODER_REFUSAL
+            or end != "ERROR: Build did NOT complete successfully"):
+        return False
+    block = lines[decoder_i + 1:end_i]
+    if not block or re.fullmatch(r"\s*--> src/main\.rt:\d+:\d+", block[0]) is None:
+        return False
+    if not any(re.fullmatch(r"\s*\d+ \| fn decode_decimal\(x: u8\) -> u8", s) for s in block):
+        return False
+    found = [i for i, s in enumerate(block) if s == "found 1 error"]
+    target = [i for i, s in enumerate(block) if s == "Target //:program failed to build"]
+    if len(found) != 1 or len(target) != 1 or found[0] >= target[0]:
+        return False
+    diagnostic = block[:found[0]]
+    goals = [(i, _GOAL.fullmatch(s)) for i, s in enumerate(diagnostic)
+             if s.lstrip().startswith("goal ")]
+    if len(goals) != 1 or goals[0][1] is None:
+        return False
+    goal_i, match = goals[0]
+    name, formula = match.groups()
+    numbered = re.fullmatch(r"returns-clause-unnamed-(\d+)", name)
+    if numbered and int(numbered.group(1)) != clause:
+        return False
+    # Only insignificant whitespace is normalized; every operator, variable
+    # and constant must agree with the pinned source clause exactly.
+    if " ".join(formula.split()) != EXPECTED_GOALS[clause]:
+        return False
+    import_line = f"from Rattle.program.crate.needs use decode_decimal-{name}-goal"
+    return sum(s.strip() == import_line for s in diagnostic[goal_i + 1:]) == 1
+
+
+def refusal_regressions():
+    """Offline parser tests from actual captured job 159327382921 excerpts.
+
+    These two captures are real digit and low-sentinel outputs, selected
+    line-for-line (with CI timestamps omitted). The high-sentinel goal was
+    not run; its expectation comes solely from the exact source contract.
+    Adversarial variants below are synthetic NEGATIVE tests, not proof logs.
+    """
+    digit = """ERROR: /home/runner/work/_temp/decimal-acceptance/workspace/BUILD.bazel:2:14: Checking the theorem of //:program failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _binary rule target //:program) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name program --output bazel-out/k8-fastbuild/bin/program.theorem --threads 12 --logic-hashes ... (remaining 107 arguments skipped)
+error: `decode_decimal` has goals that its tactic doesn't prove
+ --> src/main.rt:4:1
+4 | fn decode_decimal(x: u8) -> u8
+    goal returns-clause-unnamed-3, line 15 : ⟦48 ≤ x → x < 58 → result + 48 ≡ x⟧ where x = args.x, result = if-x-lt48.value
+      from Rattle.program.crate.needs use decode_decimal-returns-clause-unnamed-3-goal
+found 1 error
+Target //:program failed to build
+ERROR: Build did NOT complete successfully"""
+    low = """ERROR: /home/runner/work/_temp/decimal-acceptance/workspace/BUILD.bazel:2:14: Checking the theorem of //:program failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _binary rule target //:program) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name program --output bazel-out/k8-fastbuild/bin/program.theorem --threads 12 --logic-hashes ... (remaining 107 arguments skipped)
+error: `decode_decimal` has goals that its tactic doesn't prove
+ --> src/main.rt:4:1
+4 | fn decode_decimal(x: u8) -> u8
+    goal returns, line 15 : ⟦x < 48 → result ≡ 255⟧ where x = args.x, result = if-x-lt48.value
+      from Rattle.program.crate.needs use decode_decimal-returns-goal
+found 1 error
+Target //:program failed to build
+ERROR: Build did NOT complete successfully"""
+    require(refused_contract(1, digit, 3), "captured digit refusal rejected")
+    require(refused_contract(1, low, 1), "captured low-sentinel refusal rejected")
+    require(not refused_contract(1, low, 2) and not refused_contract(1, digit, 2),
+            "unrun high-sentinel incorrectly inferred from other goals")
+    require(not refused_contract(0, low, 1), "successful build accepted as refusal")
+    require(not refused_contract(2, low, 1), "unrelated exit code accepted")
+    require(not refused_contract(-9, low, 1), "terminated build accepted")
+    require(not refused_contract(1, low.replace("x < 48 → result ≡ 255",
+                                                "x < 48 → result ≡ 254"), 1),
+            "wrong formula accepted")
+    require(not refused_contract(1, low.replace("decode_decimal-returns-goal",
+                                                "another_function-returns-goal"), 1),
+            "foreign goal binding accepted")
+    require(not refused_contract(1, low.replace("RattleTheorem", "RattleTyping"), 1),
+            "non-theorem action accepted")
+    require(not refused_contract(1, low.replace("//:program failed", "//:other failed"), 1),
+            "foreign theorem target accepted")
+    require(not refused_contract(1, "ERROR: setup failed\n" + low, 1),
+            "setup failure plus diagnostic accepted")
+    require(not refused_contract(1, low.replace(_DECODER_REFUSAL, "error: unexpected token"), 1),
+            "parser failure accepted")
+    require(not refused_contract(1, low.replace(_DECODER_REFUSAL,
+                                                _DECODER_REFUSAL.replace("decode_decimal", "other")), 1),
+            "foreign decoder diagnostic accepted")
+    require(not refused_contract(1, low.replace("src/main.rt:4:1", "src/other.rt:4:1"), 1),
+            "foreign source location accepted")
+    require(not refused_contract(1, low.replace("goal returns,", "goal returns-clause-unnamed-2,")
+                                 .replace("decode_decimal-returns-goal", "decode_decimal-returns-clause-unnamed-2-goal"), 1),
+            "wrong numbered goal accepted despite matching expression")
+    require(not refused_contract(1, low.replace("found 1 error", "found 2 errors"), 1),
+            "multiple errors accepted")
+    require(not refused_contract(1, low.replace("    goal returns,", "    -- goal returns,"), 1),
+            "quoted goal text accepted")
+    print("PASS: captured digit/low goal parser and adversarial refusal regressions", flush=True)
 
 
 def main():
@@ -83,6 +195,7 @@ def main():
     p.add_argument("--toolchain", type=Path, required=True)
     p.add_argument("--scratch", type=Path, required=True)
     a = p.parse_args()
+    refusal_regressions()
     repo, scratch = a.toolchain.resolve(), a.scratch.resolve()
     scratch.mkdir(mode=0o700)
     compiler = repo / "rattle/build/rattle"

@@ -11,10 +11,16 @@ behavior is tested, not formally claimed by the decoder theorem.
 The CI uses the released compiler, exact source and archive digests, isolated
 external Bazel workspace, `proved=True`, `axioms=[]`, and `checked=off` to generate
 fresh proof and executable. Python's `bytes.isdigit()` and `int()` serve as the
-independent exhaustive oracle over all 256 bytes plus EOF. Then a well-typed
-off-by-one mutation of the decoder is checked with the same contract and proof
-tactic, and must fail with an actual tactic refusal. No loss of proof or parse
-failure counts as successful mutation detection.
+independent exhaustive oracle over all 256 bytes plus EOF. Then three independent, well-typed one-line
+mutations exercise the digit branch and both invalid-byte sentinel branches.
+Each begins from the same original source, with the exact three-clause contract
+and proof tactic unchanged; the named decoder's actual program theorem action
+must fail at its corresponding mathematical obligation. Generated goal names
+are interpreted with their exact expression and matching decoder proof import,
+not guessed from the clause number. A captured digit/low-sentinel diagnostic
+regression and adversarial false-positive checks run before the checked build.
+The high-sentinel result is established only by its own actual CI run. Setup,
+syntax, unrelated theorem or successful builds cannot count as mutation rejection.
 
 Scope: this is a one-byte primitive, not a production parser, Unicode decoder,
 full input parser, independent dual-kernel proof, or proof of the compiler binary.
