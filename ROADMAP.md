@@ -2,19 +2,20 @@
 
 **Mission:** sustain and extend the complete Rattle/AnTT research compiler, proof system, libraries and x86 model into a reproducible, open engineering project. TarkSutra is an independent Apache-2.0 derivative, not a new verifier built from scratch and not affiliated with Anthropic. We preserve the original source and semantics, rather than deleting tests/proofs or making cosmetic changes. An experimental language is not ready for production or hostile inputs.
 
-## Evidence ledger (2026-12-22)
+## Evidence ledger (published preview and main; updated 2026-12-25)
 
 | Milestone | Evidence | Status |
 |---|---|---|
 | Original source/history, attribution and license preserved | Public repository; upstream base `3237c1496bb7566637d2bacf51c67d8c984d4e56` | Established |
 | Clean checkout on native Windows, generator suite | [Actions](https://github.com/BeastAyyG/TarkSutra/actions/runs/51113971995): 174 Rust generator tests, 3 carry-nat regression tests, Windows checkout | Passed |
 | From-source Linux self-host | [Run 51047315984](https://github.com/BeastAyyG/TarkSutra/actions/runs/51047315984): six stages, last two equal byte-for-byte, CLI, cat sample | Passed |
-| Downloadable compiler | [Run 51113386780](https://github.com/BeastAyyG/TarkSutra/actions/runs/51113386780) packages notices and checksum, requires matching compiler hash and smoke checks | Running |
+| Downloadable Linux compiler | [v0.1.0-preview.1 release](https://github.com/BeastAyyG/TarkSutra/releases/tag/v0.1.0-preview.1); [successful split release run 51267354067](https://github.com/BeastAyyG/TarkSutra/actions/runs/51267354067) with matching compiler hash, checksum, notices and smoke checks | Published 2026-12-23 |
+| Managed project SDK on main | [Merged PR #11](https://github.com/BeastAyyG/TarkSutra/pull/11); [actual Linux acceptance run](https://github.com/BeastAyyG/TarkSutra/actions/runs/51439962414) with positive, negative and public-release quickstart cases; [17 SDK unit tests](https://github.com/BeastAyyG/TarkSutra/actions/runs/51439962349) | Passed against the published compiler pin; not bundled in the release archive |
 | Original AnTT landing gate / full Rust library unit suite / native host diagnosis | [Research validation workflow](.github/workflows/research-validation.yml) | Automation added; not yet a pass |
 | Full Rattle source tests, logic/library/example proofs and compiler proof/verdict suites | Same workflow, starts after verified release; reads checksum-matched compiler on separate disposable runners | Pending |
 | Full AnTT devloop and independent two-kernel Rattle compiler recheck | Original gate and [recheck instructions](rattle/bootstrap/recheck/README.md); upstream last recheck needs ~41 GB RAM with both kernels | Not established |
 | Native Windows execution or formal Windows target | [Portability roadmap](docs/PORTABILITY-RESEARCH.md) | Research; native host baseline first |
-| Broader performance, security audit, production readiness | No measured TarkSutra benchmark or audit | Not established |
+| Limited re-measured example benchmarks | [Benchmark run 51333930121](https://github.com/BeastAyyG/TarkSutra/actions/runs/51333930121) completed expression compiler and zlib example checks; [methodology](docs/BENCHMARKING.md) | Initial baseline; not broad comparative performance, a security audit or production readiness |
 
 ## Workstreams
 
@@ -33,4 +34,4 @@
 - Each release has versioned source, public checksum, license/notice bundle, limitations, reproducible test logs, and a documented install path. No secret distribution, prebuilt third-party compiler or cache trust.
 - Existing source-level goals (verified systems, performance, proof ergonomics) remain the north star. Do not advertise benchmarks copied from Rattle as TarkSutra measurements.
 
-Next implementation order: complete preview, get trustworthy baseline across original suites, resolve reproducible failures, then continuously advance the four workstreams. Native verified target and assurance research are substantial engineering work; evidence controls claims, not the size of the roadmap.
+Next implementation order: maintain the published preview, get trustworthy baseline across original suites, resolve reproducible failures, then continuously advance the four workstreams. Native verified target and assurance research are substantial engineering work; evidence controls claims, not the size of the roadmap.
