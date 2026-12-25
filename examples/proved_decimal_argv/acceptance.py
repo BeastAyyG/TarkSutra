@@ -88,12 +88,62 @@ def negative(claim_path):
     print("NEGATIVE CLAIM", hashlib.sha256(mutated.encode()).hexdigest(), flush=True)
 
 
+# Captured on the pinned checker in actual run 51766277542/job 160032870010.
+# Require the complete ordered recheck output and exact quoted type-mismatch
+# diagnostic. Status 1 alone also covers parsing or unbound-name errors.
+NEGATIVE_STAGES = (
+    "the claim, from source",
+    "the MIR, as modules",
+    "the backend's proof, and the MIR",
+    "the program's proof",
+)
+NEGATIVE_DIAGNOSTIC = (
+    'antt-core: "final.core.antt": "Final.theorem": 1:1: TypeMismatch: '
+    "in the check of `Final.theorem`: the kernel refuses this (TypeMismatch)"
+)
+
+
+def refused_false_claim(output):
+    return output.splitlines() == [*NEGATIVE_STAGES, NEGATIVE_DIAGNOSTIC]
+
+
+def negative_diagnostic_regressions():
+    captured = (ROOT / "fixtures/negative-final-core.txt").read_text(encoding="utf-8")
+    require(refused_false_claim(captured), "actual pinned final-core diagnostic refused")
+    adversarial = (
+        captured.replace('"final.core.antt"', 'final.core.antt'),
+        captured.replace('"Final.theorem"', '"Final.is_proved"'),
+        captured.replace("Final.theorem", "Other.theorem"),
+        captured.replace("TypeMismatch", "UnboundName"),
+        captured.replace("TypeMismatch", "Parse"),
+        captured.replace("TypeMismatch", "ResourceLimit"),
+        captured.replace('1:1:', '2:1:'),
+        captured.replace("the program's proof\n", ""),
+        captured.replace("the claim, from source\n", ""),
+        "setup failed\n" + captured,
+        captured + "antt-core: additional unrelated failure\n",
+        captured + NEGATIVE_DIAGNOSTIC + "\n",
+        captured.replace(NEGATIVE_DIAGNOSTIC, "antt-core: generic refusal (TypeMismatch)"),
+    )
+    require(all(not refused_false_claim(case) for case in adversarial),
+            "invalid or unrelated negative-checker diagnostic accepted")
+    print("PASS captured negative core diagnostic and adversarial refusals", flush=True)
+
+
+def check_negative_log(path):
+    require(refused_false_claim(path.read_text(encoding="utf-8")),
+            "negative checker did not emit the exact pinned Final.theorem TypeMismatch")
+    print("PASS exact actual independent Final.theorem TypeMismatch diagnostic", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--elf", type=Path, action="append", default=[])
     p.add_argument("--negative-claim", type=Path)
+    p.add_argument("--negative-log", type=Path)
     a = p.parse_args()
     check_source()
+    negative_diagnostic_regressions()
     require(len(a.elf) <= 2, "expected no more than producer/reference ELF pair")
     if len(a.elf) == 2:
         require(not os.path.samefile(*a.elf), "producer and reference must be separate files")
@@ -101,6 +151,8 @@ def main():
         oracle(elf)
     if a.negative_claim:
         negative(a.negative_claim)
+    if a.negative_log:
+        check_negative_log(a.negative_log)
 
 
 if __name__ == "__main__":

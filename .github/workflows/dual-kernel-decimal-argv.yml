@@ -206,18 +206,24 @@ jobs:
           status=0
           bootstrap/recheck/recheck.sh decimal_argv - "${caches[@]}" > "$RUNNER_TEMP/decimal-argv-negative.log" 2>&1 || status=$?
           cat "$RUNNER_TEMP/decimal-argv-negative.log"
+          printf 'Negative recheck exit=%s\n' "$status"
           test "$status" -eq 1
           test -s "$WORK/final.core.antt"
           # The generated proof program must be byte-identical to the positive
           # case. Only the independently parsed external claim has changed.
           cmp "$RUNNER_TEMP/decimal-argv-positive/final.core.antt" "$WORK/final.core.antt"
+          sha256sum "$RUNNER_TEMP/decimal-argv-positive/final.core.antt" "$WORK/final.core.antt"
+          echo 'Positive and negative generated final theorem source is byte-identical.'
           test -s "$WORK/claim.cache/Claim.Wanted.oantt"
-          test "$(cat "$NEGATIVE_CORE_RECORD")" = 'true 1'
+          echo 'Independent negative claim source was accepted into its claim cache.'
+          record=$(cat "$NEGATIVE_CORE_RECORD")
+          printf 'Final core invocation record: %s\n' "$record"
+          test "$record" = 'true 1'
           # Pinned antt-core uses status 1 for several refusal categories.
           # Require the actual semantic type mismatch on Final.theorem, not
           # malformed text, unbound names, setup, or resource errors. Fail
           # closed if the observed category differs; inspect actual logs.
-          test "$(grep -cE '^antt-core: .*final\.core\.antt: .*Final\.theorem.*TypeMismatch:' "$RUNNER_TEMP/decimal-argv-negative.log")" = 1
+          python3 "$root/acceptance.py" --negative-log "$RUNNER_TEMP/decimal-argv-negative.log"
           sha256sum -c --quiet "$RUNNER_TEMP/decimal-argv-cache-roster.sha256"
           for cache in "${caches[@]}"; do
             test -d "$cache"
@@ -228,6 +234,7 @@ jobs:
           find "${caches[@]}" -type f -print0 | sort -zu | xargs -0 sha256sum > "$RUNNER_TEMP/decimal-argv-cache-current"
           cmp "$RUNNER_TEMP/decimal-argv-cache-manifest" "$RUNNER_TEMP/decimal-argv-cache-current"
           git diff --exit-code
+          echo 'Negative cache roster and hashes are unchanged.'
           echo 'PASS actual KERNEL=both final core checker refused the independent false exit claim; no negative ELF.'
       - name: Resource and diagnostic evidence
         if: always()
