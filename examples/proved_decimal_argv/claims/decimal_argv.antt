@@ -1,0 +1,19 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Independently authored executable claim; read from trusted verifier source.
+-- The spec is copied from source and compared to producer copies by recheck.sh.
+from Rattle.decimal_argv.specs use Status
+from RattleGuarantees.Guarantee use Claim, NoIo, usual_assumptions
+from RattleLinuxInputs.Inputs use Inputs
+from std.Bool use false
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev pub claim : Inputs → Claim {0, 0}
+claim inputs = record {
+  always = NoIo;
+  ensures = λ status _. Status inputs.arguments status;
+  may_panic = false;
+  total = some usual_assumptions;
+  detaches = false;
+  limit = none;
+}
