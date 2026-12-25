@@ -1,7 +1,7 @@
-name: Exact integration acceptance (test-only)
+name: Full AnTT integration with compact decoder (test-only)
 on:
   push:
-    branches: ['review/integration-full-gates-20261225']
+    branches: ['review/integration-compact-decoder-full-20261225']
     paths: ['.github/workflows/integration-validation.yml']
 permissions:
   contents: read
@@ -13,49 +13,11 @@ concurrency:
   cancel-in-progress: false
 env:
   # Pinned at review after all candidate source changes, omitting this one workflow.
-  EXPECTED_CANDIDATE_TREE: 'b9179bb3446bbb934951d50fb5f6016af3b42949'
+  EXPECTED_CANDIDATE_TREE: 'd4a7f06a95f9e2827d2ac9a939a9fc9be81b848d'
   WORKFLOW_PATH: '.github/workflows/integration-validation.yml'
-  TAG: v0.1.0-preview.1
-  RELEASE_SOURCE: 249675a02b25415ae6456af04810283c08f3bc27
-  COMPILER_SHA256: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
-  ARCHIVE_SHA256: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
 jobs:
-  socket-self-tests:
-    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/integration-full-gates-20261225'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Verify exact candidate source tree and host resources
-        id: pin
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1)"
-          index="$RUNNER_TEMP/integration-source-index"
-          test ! -e "$index"
-          export GIT_INDEX_FILE="$index"
-          git read-tree HEAD
-          git update-index --force-remove -- "$WORKFLOW_PATH"
-          actual="$(git write-tree)"
-          test "$actual" = "$EXPECTED_CANDIDATE_TREE"
-          printf 'Candidate %s source tree %s (excludes test workflow only)\n' "$GITHUB_SHA" "$actual"
-          python3 --version
-          nproc
-          free -h
-          df -h .
-      - name: Original paste-back self-test
-        working-directory: antt
-        run: python3 tools/paste-back/paste_back.py --cases
-      - name: Original long-mismatches self-test
-        if: always() && steps.pin.outcome == 'success'
-        working-directory: antt
-        run: python3 tools/long-mismatches/long_mismatches.py --cases
   antt-full:
-    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/integration-full-gates-20261225'
+    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/integration-compact-decoder-full-20261225'
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
@@ -74,6 +36,10 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain=v1)"
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = "$(printf '%s\n' bfbd0b4a42f557383c82603abe3e3711384337bc 04f6d80dded5f0dc4c0c9446b7b520dad0531fad)"
+          test "$(git hash-object antt/crates/antt-elab/src/tests/modules.rs)" = 5543f5e93790cda1d3ce20f4c879e182d615d4f0
+          test "$(git hash-object antt/crates/antt-formats/src/rows.rs)" = 1c8df84493c09dd7ecf2609ba92651107727303e
+          test "$(git hash-object antt/crates/antt-formats/tests/rows_loader.rs)" = 22cc24fe529eb5189378fba9698fdaa5ed99b17f
           index="$RUNNER_TEMP/integration-source-index"
           test ! -e "$index"
           export GIT_INDEX_FILE="$index"
@@ -123,81 +89,3 @@ jobs:
         run: |
           free -h
           df -h .
-  rattle:
-    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/integration-full-gates-20261225'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [source-tests-and-logic, compiler-proofs]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Verify exact candidate source tree, release pin and unchanged Rattle source
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain=v1)"
-          (
-            index="$RUNNER_TEMP/integration-source-index"
-            test ! -e "$index"
-            export GIT_INDEX_FILE="$index"
-            git read-tree HEAD
-            git update-index --force-remove -- "$WORKFLOW_PATH"
-            actual="$(git write-tree)"
-            test "$actual" = "$EXPECTED_CANDIDATE_TREE"
-            printf 'Candidate %s source tree %s (excludes test workflow only)\n' "$GITHUB_SHA" "$actual"
-          )
-          git fetch --no-tags --depth=1 origin "$RELEASE_SOURCE"
-          test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SOURCE"
-          git diff --exit-code "$RELEASE_SOURCE" HEAD -- rattle x86-model .bazelrc .bazelversion MODULE.bazel WORKSPACE
-          printf 'Rattle source and x86 model identical to released source %s; integrated AnTT sources may be built by Bazel; released compiler is not a fresh bootstrap\n' "$RELEASE_SOURCE"
-          echo "Integrated AnTT tracked changes relative to the released compiler source:"
-          git diff --name-status "$RELEASE_SOURCE" HEAD -- antt
-          grep -qw avx2 /proc/cpuinfo
-          nproc
-          free -h
-          df -h .
-      - name: Install exact checksum-pinned released compiler
-        run: |
-          set -euo pipefail
-          d="$(mktemp -d "$RUNNER_TEMP/tarksutra-release.XXXXXX")"
-          (
-            cd "$d"
-            curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 "https://github.com/BeastAyyG/TarkSutra/releases/download/$TAG/tarksutra-linux-x86_64.tar.gz" -o tarksutra-linux-x86_64.tar.gz
-            printf '%s  %s\n' "$ARCHIVE_SHA256" tarksutra-linux-x86_64.tar.gz | sha256sum --strict -c -
-            tar -xzf tarksutra-linux-x86_64.tar.gz
-            printf '%s  %s\n' "$COMPILER_SHA256" tarksutra-linux-x86_64/rattle | sha256sum --strict -c -
-            cmp tarksutra-linux-x86_64/rattle tarksutra-linux-x86_64/tarksutra-compiler
-          )
-          mkdir -p rattle/build
-          install -m 755 "$d/tarksutra-linux-x86_64/rattle" rattle/build/rattle
-          rattle/build/rattle --help
-          (cd rattle; test "$(bazel --version)" = "bazel $(cat .bazelversion)")
-      - name: Run the original full Rattle source, logic, library and example proofs
-        if: matrix.suite == 'source-tests-and-logic'
-        working-directory: rattle
-        run: |
-          set -euo pipefail
-          bazel test --define checked=off --jobs=2 --test_output=errors //... 2>&1 | tee "$RUNNER_TEMP/rattle-validation.log"
-          grep -Fx 'Executed 4092 out of 4092 tests: 4092 tests pass.' "$RUNNER_TEMP/rattle-validation.log"
-      - name: Run original compiler proof and verdict suite
-        if: matrix.suite == 'compiler-proofs'
-        working-directory: rattle
-        run: |
-          set -euo pipefail
-          bazel test --jobs=2 --test_output=errors //compiler:proved //compiler:verdicts 2>&1 | tee "$RUNNER_TEMP/rattle-validation.log"
-          grep -Fx 'Executed 307 out of 307 tests: 307 tests pass.' "$RUNNER_TEMP/rattle-validation.log"
-      - name: Runner resources and existing variant log (read only)
-        if: always()
-        run: |
-          free -h
-          df -h .
-          log='rattle/bazel-testlogs/tests/programs/variants_test/test.log'
-          if [[ -f "$log" ]]; then
-            echo '======= existing final variants test log tail ======='
-            tail -250 "$log"
-          fi

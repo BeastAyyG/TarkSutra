@@ -1,0 +1,55 @@
+name: AnTT full decoder assurance
+on:
+  pull_request:
+    paths:
+      - 'antt/crates/antt-formats/**'
+      - 'antt/crates/antt-tree/**'
+      - 'antt/crates/antt-elab/src/artifact.rs'
+      - '.github/workflows/decoder-assurance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: decoder-assurance-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  original-full-devloop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      DEVLOOP_TEST_POOL: "1"
+      RUST_TEST_THREADS: "1"
+      FMT_CHECK: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Record pin and available resources
+        working-directory: antt
+        run: |
+          git rev-parse HEAD
+          rustc --version
+          nproc
+          free -h
+          df -h .
+      - name: Full original gate (includes cache and kernel checks)
+        working-directory: antt
+        run: |
+          # Same upstream script and tests, serial Cargo lanes for free runner RAM.
+          export TARKSUTRA_REAL_CARGO="$(command -v cargo)"
+          export TARKSUTRA_CARGO_LOCK="$RUNNER_TEMP/tarksutra-full-cargo.lock"
+          mkdir -p "$RUNNER_TEMP/cargo-serial"
+          cat >"$RUNNER_TEMP/cargo-serial/cargo" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec flock "$TARKSUTRA_CARGO_LOCK" "$TARKSUTRA_REAL_CARGO" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/cargo-serial/cargo"
+          export PATH="$RUNNER_TEMP/cargo-serial:$PATH"
+          export DEVLOOP_TARGET_DIR="$RUNNER_TEMP/antt-full"
+          ./devloop.sh
