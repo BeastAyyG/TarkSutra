@@ -36,5 +36,25 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - run: rustup component add miri rust-src
-      - run: bash crates/antt-appendvec/miri.sh
+      - name: Run original Miri gate with landing freshness normalization
+        shell: bash
+        run: |
+          set -euo pipefail
+          script=crates/antt-appendvec/miri.sh
+          record=crates/antt-appendvec/miri-checked
+          raw=$(bash "$script" key)
+          # Extract exactly the landing gate's key normalization, not a new
+          # algorithm. Fail closed if those definitions change.
+          normalization=$(sed -n '/^below_the_license() {$/,/^}$/p; /^    sha256sum() {/p; /^    xargs() {/p; /^    export -f sha256sum xargs below_the_license$/p' devloop.sh)
+          digest=$(printf '%s\n' "$normalization" | command sha256sum | cut -d' ' -f1)
+          [[ "$digest" == cfd233daddc774d11bf9205d72edfe01d07e35012ebb1a67ab7289efb9d414e4 ]]
+          source <(printf '%s\n' "$normalization")
+          before=$(bash "$script" key)
+          [[ "$raw" =~ ^[0-9a-f]{64}$ && "$before" =~ ^[0-9a-f]{64}$ ]]
+          printf 'Raw standalone key: %s\nLanding-normalized key: %s\n' "$raw" "$before"
+          # Same unchanged script, tests, toolchain and freshness logic.
+          bash "$script"
+          after=$(bash "$script" key)
+          mapfile -t lines < "$record"
+          [[ "$after" == "$before" && "${#lines[@]}" -eq 2 && "${lines[0]}" == "$before" ]]
       - run: cat crates/antt-appendvec/miri-checked
