@@ -27,7 +27,7 @@ jobs:
         with:
           ref: 4a080c05bc9a72d5e3b1ca5336e931dd82165079
           persist-credentials: false
-      - name: Original stack assertion across four controlled source variants
+      - name: Original stack assertion separating takes propagation from other row guards
         working-directory: antt
         shell: bash
         run: |
@@ -48,7 +48,7 @@ jobs:
           ulimit -a
           printf 'RUST_MIN_STACK=%s\n' "${RUST_MIN_STACK-<unset>}"
           grep -A 9 '^\[profile.dev\]' Cargo.toml
-          echo 'Same-host exact package dev-profile comparison, not the full workspace gate.'
+          echo 'Same-host exact package dev-profile comparison of coupled rows and takes subgroups, not the full workspace gate.'
           TEST='tests::modules::a_declaration_keyed_inside_many_blocks_does_not_overflow_the_stack'
           rows='crates/antt-formats/src/rows.rs'
           artifact='crates/antt-elab/src/artifact.rs'
@@ -58,6 +58,53 @@ jobs:
           export ANTT_CACHE_DIR="$RUNNER_TEMP/causal-stack/antt-cache"
           export TMPDIR="$RUNNER_TEMP/causal-stack/tmp"
           mkdir -p "$TMPDIR" "$ANTT_CACHE_DIR"
+          # Mechanically split only the three takes-specific edits from the
+          # exact full rows patch. Verify both original source hashes, both
+          # generated variant hashes and their exact reconstruction before compiling.
+          python3 - "$BASE_SHA" "$FAILED_SHA" "$RUNNER_TEMP/causal-stack" <<'PY'
+          import hashlib, pathlib, subprocess, sys
+          base, failed, out = sys.argv[1:]
+          path = "antt/crates/antt-formats/src/rows.rs"
+          old = subprocess.check_output(["git", "show", f"{base}:{path}"])
+          full = subprocess.check_output(["git", "show", f"{failed}:{path}"])
+          def blob(data):
+              return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+          assert blob(old) == "52928b6b31f6a550971e4279082c430578b90bfb"
+          assert blob(full) == "ef2458c1ef4f7148791bc13c708a243ff01eda24"
+          def once(text, before, after):
+              assert text.count(before) == 1, before
+              return text.replace(before, after, 1)
+          pairs = [
+              (b"            takes: Object(v).takes(),",
+               b"            takes: Object(v).takes()?,"),
+              (b"    pub beside_a_child: Read<Vec<String>>,\n    pub takes: u32,\n    pub blocks: Read<Vec<Block>>,",
+               b"    pub beside_a_child: Read<Vec<String>>,\n    pub takes: Read<u32>,\n    pub blocks: Read<Vec<Block>>,"),
+              (b"    pub fn takes(self) -> u32 {\n        self.0[TAKES].as_u64().unwrap_or(0) as u32\n    }",
+               b"    pub fn takes(self) -> Result<u32, String> {\n        // Keep an omitted or null field compatible, but refuse a present malformed value.\n        match self.0.get(TAKES) {\n            None | Some(Value::Null) => Ok(0),\n            Some(v) => numbered(v, TAKES),\n        }\n    }"),
+          ]
+          helper = full[full.index(b"/// A number that a row states"):full.index(b"fn mark(row: &Value")]
+          assert b"fn numbered(" in helper
+          a = once(old, b"// SPDX-License-Identifier: Apache-2.0\n",
+                   b"// SPDX-License-Identifier: Apache-2.0\n// Modified for TarkSutra; adapted from adityajai119 (anthropics/rattle#1560).\n")
+          a = once(a, b"fn mark(row: &Value", helper + b"fn mark(row: &Value")
+          b = full
+          for before, after in pairs:
+              a = once(a, before, after)
+              b = once(b, after, before)
+          union = b
+          for before, after in pairs:
+              union = once(union, before, after)
+          assert union == full, "split union differs from complete rows patch"
+          expected = {
+              "takes-only": (a, "4b50d95825f82b6caf61416069c445cde9be1b71"),
+              "other-rows-only": (b, "3ba949dba376fe1c4fc1b05d5a554933812cbce0"),
+          }
+          for name, (data, want) in expected.items():
+              assert blob(data) == want
+              print(name, blob(data), hashlib.sha256(data).hexdigest())
+              pathlib.Path(out, name + ".rs").write_bytes(data)
+          print("Split union matches original full rows patch byte-for-byte.")
+          PY
           result_file="$RUNNER_TEMP/causal-stack-results.tsv"
           printf 'variant\trep\tstatus\tbinary_sha256\n' > "$result_file"
           check_blob() {
@@ -80,7 +127,6 @@ jobs:
             local base_b=024723b836bd53a8a12424e86097f2fcde65cc74
             local changed_r=ef2458c1ef4f7148791bc13c708a243ff01eda24
             local changed_a=8a2d54c7f6728a44a5a6efdf8c9b1d82c41131dd
-            local changed_b=e30b7fadb9a88e9f2694febf0da1fa36557adb50
             r="$base_r"; a="$base_a"; b="$base_b"
             # This is a disposable runner checkout. Keep the same absolute
             # source directory and toolchain across all four cases.
@@ -88,19 +134,22 @@ jobs:
             test -z "$(git status --porcelain)"
             case "$variant" in
               base) ;;
-              full)
-                git checkout --force --detach "$FAILED_SHA"
-                r="$changed_r"; a="$changed_a"; b="$changed_b"
-                ;;
-              bool-only)
-                git restore --source="$FAILED_SHA" -- "$bytes"
-                expected_changes="antt/$bytes"
-                b="$changed_b"
-                ;;
-              rows-artifact)
+              coupled)
                 git restore --source="$FAILED_SHA" -- "$rows" "$artifact"
                 expected_changes=$(printf '%s\n' "antt/$rows" "antt/$artifact" | sort)
                 r="$changed_r"; a="$changed_a"
+                ;;
+              takes-only)
+                cp "$RUNNER_TEMP/causal-stack/takes-only.rs" "$rows"
+                git restore --source="$FAILED_SHA" -- "$artifact"
+                expected_changes=$(printf '%s\n' "antt/$rows" "antt/$artifact" | sort)
+                r=4b50d95825f82b6caf61416069c445cde9be1b71
+                a="$changed_a"
+                ;;
+              other-rows-only)
+                cp "$RUNNER_TEMP/causal-stack/other-rows-only.rs" "$rows"
+                expected_changes="antt/$rows"
+                r=3ba949dba376fe1c4fc1b05d5a554933812cbce0
                 ;;
               *) exit 2;;
             esac
@@ -182,11 +231,11 @@ jobs:
               exit 2
             fi
           }
-          for variant in base full bool-only rows-artifact; do
+          for variant in base coupled takes-only other-rows-only; do
             echo "===== $variant ====="
             configure_variant "$variant"
             build_program "$RUNNER_TEMP/causal-stack-$variant-cargo.json"
-            for rep in 1 2 3; do run_exact "$variant" "$rep"; done
+            for rep in 1 2; do run_exact "$variant" "$rep"; done
             check_common
             free -h
             df -h .
