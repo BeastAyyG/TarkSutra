@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Unit and preflight tests; these are not native compiler benchmarks."""
+import argparse
 import hashlib
 import json
 import os
@@ -14,6 +15,40 @@ import benchmark_preview as bench
 
 
 class BenchmarkHelpers(unittest.TestCase):
+    def test_job_flags_are_fixed_and_bounded(self):
+        for jobs in range(1, bench.MAX_BAZEL_JOBS + 1):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(bench.bazel_jobs_flag(jobs), f"--jobs={jobs}")
+                self.assertEqual(bench.parse_jobs(str(jobs)), jobs)
+        self.assertEqual(bench.parse_jobs("0002"), 2)
+        for jobs in (0, -1, bench.MAX_BAZEL_JOBS + 1, True, 1.0, "2",
+                     "2 --keep_going", "2; echo injected", None):
+            with self.subTest(jobs=jobs):
+                with self.assertRaises(ValueError):
+                    bench.bazel_jobs_flag(jobs)
+        for text in ("", "0", "-1", str(bench.MAX_BAZEL_JOBS + 1),
+                     "2 --keep_going", "2\n--keep_going", "2; echo injected"):
+            with self.subTest(text=text):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    bench.parse_jobs(text)
+
+    def test_cli_rejects_bad_jobs_before_touching_checkout(self):
+        with tempfile.TemporaryDirectory() as base:
+            root = Path(base) / "missing-source"
+            out = Path(base) / "report"
+            for value in ("0", "257", "2 --keep_going", "2\n--keep_going"):
+                with self.subTest(value=value):
+                    p = subprocess.run([
+                        sys.executable, str(Path(bench.__file__).resolve()),
+                        "--repo", str(root), "--output", str(out), "--suite", "exprc",
+                        "--compiler-sha256", "0" * 64, "--source-commit", "0" * 40,
+                        f"--jobs={value}",
+                    ], capture_output=True, text=True)
+                    self.assertEqual(p.returncode, 2)
+                    self.assertIn("jobs must be an integer from 1 to 256", p.stderr)
+                    self.assertFalse(root.exists())
+                    self.assertFalse(out.exists())
+
     def test_reference_fixture_and_strict_stream(self):
         packed = zlib.compress(bench.PAYLOAD)
         self.assertEqual(bench.strict_zlib(packed), bench.PAYLOAD)
@@ -79,7 +114,7 @@ case " $* " in
 esac
 if [ "$1" = "--nosystem_rc" ] && [ "$2" = "--nohome_rc" ] &&
    [ "$3" = "--output_user_root=$EXPECTED_ROOT" ] && [ "$4" = "build" ] &&
-   [ "$5" = "--jobs=2" ] && [ "$6" = "--define=checked=off" ]; then
+   [ "$5" = "--jobs=3" ] && [ "$6" = "--define=checked=off" ]; then
     echo 'fixture reached isolated build' >&2
     exit 23
 fi
@@ -93,11 +128,13 @@ exit 24
                 sys.executable, str(Path(bench.__file__).resolve()),
                 "--repo", str(root), "--output", str(out), "--suite", "exprc",
                 "--compiler-sha256", bench.sha(compiler), "--source-commit", commit,
+                "--jobs", "3",
             ], capture_output=True, text=True, env=env)
             self.assertNotEqual(p.returncode, 0)
             report = json.loads((out / "report.json").read_text())
             self.assertEqual(report["bazel_version_actual"], "bazel 9.3.1")
             self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["jobs"], 3)
             self.assertIn("exit status 23", report["error"])
             self.assertEqual((out / "fresh.stderr").read_text().strip(),
                              "fixture reached isolated build")
