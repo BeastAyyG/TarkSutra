@@ -23,6 +23,9 @@ RECORD_LIMIT = 64 * 1024
 MAX_JSON_DEPTH = 32
 ARTIFACT_LIMIT = 512 * 1024 * 1024
 CLAIM_LIMIT = 1024 * 1024
+# This stage owns exactly one trusted historical record. A selector is not
+# a local filesystem path; the CLI never opens arbitrary caller-chosen JSON.
+MANIFEST_SELECTOR = 'evidence/cat-independent-recheck-v1.json'
 
 # Exact bytes at the published source commit. The first and fourth digests
 # also appear in the original successful job's terminal sha256sum output;
@@ -266,12 +269,17 @@ def verify_checkout(repo: Path, commit: str, mapping: dict[str, str]):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('manifest', type=Path)
+    parser.add_argument('manifest', choices=(MANIFEST_SELECTOR,),
+                        help='fixed checked-in historical record selector')
     parser.add_argument('--source-root', type=Path, help='optional exact released, clean tracked Git checkout')
     parser.add_argument('--artifact-root', type=Path, help='optional complete fixed artifact roster (actual byte check)')
     args = parser.parse_args(argv)
     try:
-        validate_record(load_record(args.manifest))
+        # The fixed selector above preserves the documented syntax; do not
+        # derive a filesystem path from CLI text or the working directory.
+        root = Path(__file__).resolve(strict=True).parents[1]
+        manifest = _ordinary_path(root, MANIFEST_SELECTOR)
+        validate_record(load_record(manifest))
         if args.source_root is not None:
             verify_checkout(args.source_root, SOURCE, SOURCE_FILES)
         if args.artifact_root is not None:

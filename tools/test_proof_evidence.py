@@ -206,9 +206,10 @@ class ByteTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
-    def invoke(self, *args):
-        return subprocess.run([sys.executable, str(ROOT/'tools/proof_evidence.py'), str(MANIFEST), *args],
-                              capture_output=True, text=True, timeout=10)
+    def invoke(self, *args, selector=e.MANIFEST_SELECTOR, cwd=None, tool=None):
+        tool = tool or ROOT/'tools/proof_evidence.py'
+        return subprocess.run([sys.executable, str(tool), selector, *args],
+                              capture_output=True, text=True, timeout=10, cwd=cwd)
 
     def test_record_only_output_disclaims_fresh_proof_and_byte_validation(self):
         result = self.invoke()
@@ -221,6 +222,59 @@ class CliTests(unittest.TestCase):
         self.assertIs(report['proof_rechecked_now'], False)
         self.assertIs(report['semantic_equivalence_checked_now'], False)
         self.assertIs(report['remote_ci_attestation_verified_now'], False)
+
+    def test_cli_refuses_paths_instead_of_the_fixed_selector(self):
+        with tempfile.TemporaryDirectory() as directory:
+            alternate = Path(directory) / 'record.json'
+            alternate.write_bytes(MANIFEST.read_bytes())  # Valid bytes, wrong path.
+            for selector in (str(alternate), str(MANIFEST), '../record.json',
+                             'evidence/../evidence/cat-independent-recheck-v1.json',
+                             'evidence/other.json'):
+                with self.subTest(selector=selector):
+                    result = self.invoke(selector=selector)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(result.stdout, '')
+                    self.assertIn('invalid choice', result.stderr)
+
+    def test_cli_uses_its_own_worktree_not_current_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            other = Path(directory)
+            conflicting = other / e.MANIFEST_SELECTOR
+            conflicting.parent.mkdir()
+            conflicting.write_text('not the real manifest', encoding='utf-8')
+            result = self.invoke(cwd=other)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['status'],
+                             'historical-record-integrity-matched')
+
+    def test_cli_refuses_symlinked_record_and_roster_directory(self):
+        # Exercise the actual executable in a fresh ordinary trusted fixture.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'trusted'
+            tool = root / 'tools/proof_evidence.py'
+            tool.parent.mkdir(parents=True)
+            tool.write_bytes((ROOT/'tools/proof_evidence.py').read_bytes())
+            manifest = root / e.MANIFEST_SELECTOR
+            manifest.parent.mkdir()
+            external = Path(directory) / 'external'
+            external.mkdir()
+            target = external / manifest.name
+            target.write_bytes(MANIFEST.read_bytes())
+            manifest.write_bytes(target.read_bytes())
+            self.assertEqual(self.invoke(tool=tool).returncode, 0)
+            manifest.unlink()
+            manifest.symlink_to(target)
+            file_result = self.invoke(tool=tool)
+            self.assertEqual(file_result.returncode, 1)
+            self.assertEqual(file_result.stdout, '')
+            self.assertIn('nonordinary source or artifact path', file_result.stderr)
+            manifest.unlink()
+            manifest.parent.rmdir()
+            manifest.parent.symlink_to(external, target_is_directory=True)
+            dir_result = self.invoke(tool=tool)
+            self.assertEqual(dir_result.returncode, 1)
+            self.assertEqual(dir_result.stdout, '')
+            self.assertIn('nonordinary source or artifact path', dir_result.stderr)
 
     def test_requested_artifact_or_source_bytes_must_be_present(self):
         with tempfile.TemporaryDirectory() as directory:

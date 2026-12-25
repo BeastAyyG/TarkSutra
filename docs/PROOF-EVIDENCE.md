@@ -23,8 +23,11 @@ python3 -m unittest discover -s tools -p test_proof_evidence.py -v
 python3 tools/proof_evidence.py evidence/cat-independent-recheck-v1.json
 ```
 
-The second command validates the strict JSON record against the reviewable pinned
-policy, rejecting duplicate, missing, unknown or changed fields. It **does not
+The second command selects the one checked-in record (a fixed selector, not an
+arbitrary local path), relative to the trusted validator's own worktree regardless
+of the current directory. Symlinked record paths are refused. The validator
+checks the strict JSON against the reviewable pinned policy, rejecting duplicate,
+missing, unknown or changed fields. It **does not
 rehash historical generated artifacts, rerun AnTT, verify a remote attestation,
 or establish semantic closure**. It reports `not-checked` for actual bytes.
 
