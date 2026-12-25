@@ -14,7 +14,7 @@ on:
       suites:
         description: Benchmark cases to run (external already tested)
         type: choice
-        options: [benchmarks, all]
+        options: [exprc, benchmarks, all]
         default: benchmarks
 permissions:
   contents: read
@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.suites != 'all' && '["exprc","zlib"]' || '["exprc","zlib","external"]') }}
+        suite: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.suites == 'exprc' && '["exprc"]' || github.event_name == 'workflow_dispatch' && inputs.suites != 'all' && '["exprc","zlib"]' || '["exprc","zlib","external"]') }}
     env:
       TAG: v0.1.0-preview.1
       SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
@@ -94,6 +94,11 @@ jobs:
           dir="$RUNNER_TEMP/tarksutra-benchmark"
           if test -s "$dir/report.json"; then
             cat "$dir/report.json"
+          fi
+          if test -s "$dir/exprc-corpus-results.jsonl"; then
+            echo '==== Untimed exprc differential evidence (one JSON record per attempted case) ===='
+            sha256sum "$dir/exprc-corpus-manifest.json" "$dir/exprc-corpus-results.jsonl"
+            cat "$dir/exprc-corpus-results.jsonl"
           fi
           if test -d "$dir"; then
             for file in "$dir"/*.stderr; do

@@ -577,10 +577,13 @@ fi
 echo "   ok"
 
 echo "== orphan modules (a src/*.rs file that no 'mod' declares is silently not compiled)"
+python3 tools/orphan-modules/paths.py --cases
 # For each src/**/X.rs under crates/ and kernels/ other than lib/main/mod and src/bin/*: some candidate parent
 # — lib.rs, main.rs or mod.rs in the same directory, or <dir>.rs beside the directory (the
-# non-mod.rs layout), or a file there that lib.rs takes by #[path] — must declare 'mod X;', or take the file in by include!. An undeclared file compiles to nothing and its
-# tests never run, with no warning from cargo; that is the failure this step exists for.
+# non-mod.rs layout), or a file there that lib.rs takes by #[path] — must declare 'mod X;', or take the file in by include!.
+# A simple explicit #[path] basename paired with an external module declaration in a same-directory
+# root file also declares the physical file, even when the Rust module has another name.
+# An undeclared file compiles to nothing and its tests never run, with no warning from cargo.
 fail=0
 while IFS= read -r -d '' f; do
   base=$(basename "$f" .rs)
@@ -590,7 +593,10 @@ while IFS= read -r -d '' f; do
   # shellcheck disable=SC2046 # each file is a word
   if ! grep -qsE "^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+${base}[[:space:]]*;|^[[:space:]]*include!\\(\"([a-z_]+/)?${base}\\.rs\"\\);" \
        "$dir/lib.rs" "$dir/main.rs" "$dir/mod.rs" "${dir}.rs" $(sed -nE "s|^#\[path = \"([a-z_]+\.rs)\"\]$|$dir/\1|p" "$dir/lib.rs" 2>/dev/null); then
-    echo "ORPHAN MODULE: $f — no 'mod ${base};' and no include! of it in $dir/{lib,main,mod}.rs or ${dir}.rs"
+    if python3 tools/orphan-modules/paths.py "$f"; then
+      continue
+    fi
+    echo "ORPHAN MODULE: $f — no 'mod ${base};' and no include! of it in $dir/{lib,main,mod}.rs or ${dir}.rs; no supported same-directory explicit path declaration"
     fail=1
   fi
 done < <(find crates kernels -path '*/src/*' -name '*.rs' -print0)

@@ -105,6 +105,7 @@ Run `python3 tools/debug-only-places/places.py --check` from AnTT's directory: i
 |---|---|---|---|---|
 | `crates/antt-appendvec/src/lib.rs` | `Reader::refresh` | 1 | S | If the published length ever fell, other readers' snapshots would cover rewritten slots; but it is stored only in `Writer::publish_to`, whose assert in every build forbids it falling. |
 | `crates/antt-appendvec/src/reserve.rs` | `Region::drop` | 1 | N | If `munmap` failed, the reservation's address space would leak, and nothing in use is touched. Where this crate keeps debug assertions, as in AnTT's own builds, it panics instead, in a `Drop`. |
+| `crates/antt-appendvec/src/reserve.rs` | `release` | 1 | N | If `VirtualFree` failed, the reservation could leak after its last owner is gone; no live data is touched. In builds with debug assertions it panics in `Drop` instead. |
 | `crates/antt-elab/src/artifact.rs` | `enter_tables` | 1 | P | If the tables were out of step, the first appended row would panic on the every-build assert in `declare_aligned` before anything is entered; with no appended rows, `first` is unused. |
 | `crates/antt-elab/src/build.rs` | `Group::raw_node` | 1 | P | A reference past the depth vector is recorded as misuse, and the scope checker panics. |
 | `crates/antt-elab/src/directory.rs` | `DataDir::catch_up` | 1 | K | A duplicate row for a kernel constructor only loses its clauses, since the compiler of matches finds rows through `by_conref`, not by list position; coverage then refuses. |

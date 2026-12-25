@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: Apache-2.0
+// TarkSutra original: decode one ASCII decimal byte, not Unicode.
+#[total]
+fn decode_decimal(x: u8) -> u8
+    ensures { x < 48 → result ≡ 255 }
+    ensures { 58 ≤ x → result ≡ 255 }
+    ensures { 48 ≤ x → x < 58 → result + 48 ≡ x }
+{
+    if x < 48 {
+        255
+    } else if x < 58 {
+        x - 48
+    } else {
+        255
+    }
+}
+
+// Test harness only: stdin may block; no IO or termination claim here.
+#[unconfined]
+fn main() -> u8 {
+    let mut bytes = [0u8; 1];
+    match std::io::read(0, &mut bytes) {
+        Ok(1) => decode_decimal(bytes[0]),
+        _ => 254,
+    }
+}

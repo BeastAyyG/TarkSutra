@@ -1,0 +1,203 @@
+name: Exact integration acceptance (test-only)
+on:
+  push:
+    branches: ['review/integration-full-gates-20261225']
+    paths: ['.github/workflows/integration-validation.yml']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+concurrency:
+  group: exact-integration-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  # Pinned at review after all candidate source changes, omitting this one workflow.
+  EXPECTED_CANDIDATE_TREE: 'b9179bb3446bbb934951d50fb5f6016af3b42949'
+  WORKFLOW_PATH: '.github/workflows/integration-validation.yml'
+  TAG: v0.1.0-preview.1
+  RELEASE_SOURCE: 249675a02b25415ae6456af04810283c08f3bc27
+  COMPILER_SHA256: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+  ARCHIVE_SHA256: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
+jobs:
+  socket-self-tests:
+    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/integration-full-gates-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate source tree and host resources
+        id: pin
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1)"
+          index="$RUNNER_TEMP/integration-source-index"
+          test ! -e "$index"
+          export GIT_INDEX_FILE="$index"
+          git read-tree HEAD
+          git update-index --force-remove -- "$WORKFLOW_PATH"
+          actual="$(git write-tree)"
+          test "$actual" = "$EXPECTED_CANDIDATE_TREE"
+          printf 'Candidate %s source tree %s (excludes test workflow only)\n' "$GITHUB_SHA" "$actual"
+          python3 --version
+          nproc
+          free -h
+          df -h .
+      - name: Original paste-back self-test
+        working-directory: antt
+        run: python3 tools/paste-back/paste_back.py --cases
+      - name: Original long-mismatches self-test
+        if: always() && steps.pin.outcome == 'success'
+        working-directory: antt
+        run: python3 tools/long-mismatches/long_mismatches.py --cases
+  antt-full:
+    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/integration-full-gates-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      DEVLOOP_TEST_POOL: '1'
+      RUST_TEST_THREADS: '1'
+      FMT_CHECK: '1'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate source tree and host resources
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1)"
+          index="$RUNNER_TEMP/integration-source-index"
+          test ! -e "$index"
+          export GIT_INDEX_FILE="$index"
+          git read-tree HEAD
+          git update-index --force-remove -- "$WORKFLOW_PATH"
+          actual="$(git write-tree)"
+          test "$actual" = "$EXPECTED_CANDIDATE_TREE"
+          printf 'Candidate %s source tree %s (excludes test workflow only)\n' "$GITHUB_SHA" "$actual"
+          nproc
+          free -h
+          df -h .
+      - name: Run original full AnTT devloop (no landing, crate or test skips)
+        working-directory: antt
+        run: |
+          set -euo pipefail
+          # Select only a preinstalled CPython having exactly the table's required Unicode data.
+          python_bin=''
+          for candidate in "${RUNNER_TOOL_CACHE:?}"/Python/3.13.*/x64/bin; do
+            [[ -x "$candidate/python3" ]] || continue
+            if "$candidate/python3" -c 'import sys,unicodedata; sys.exit(0 if sys.implementation.name == "cpython" and sys.version_info[:2] == (3,13) and unicodedata.unidata_version == "15.1.0" else 1)'; then
+              python_bin="$candidate"
+              break
+            fi
+          done
+          test -n "$python_bin" || { echo 'Preinstalled CPython 3.13 with Unicode 15.1.0 unavailable'; exit 1; }
+          export PATH="$python_bin:$PATH"
+          test "$(command -v python3)" = "$python_bin/python3"
+          python3 -c 'import sys,unicodedata; print(sys.executable, sys.version, "Unicode", unicodedata.unidata_version)'
+          rustc --version
+          # Prior original-full wrapper serialized Cargo invocations for small hosted RAM.
+          # The source script and all original test selection remain unchanged.
+          export TARKSUTRA_REAL_CARGO="$(command -v cargo)"
+          export TARKSUTRA_CARGO_LOCK="$RUNNER_TEMP/tarksutra-full-cargo.lock"
+          mkdir "$RUNNER_TEMP/cargo-serial"
+          cat >"$RUNNER_TEMP/cargo-serial/cargo" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec flock "$TARKSUTRA_CARGO_LOCK" "$TARKSUTRA_REAL_CARGO" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/cargo-serial/cargo"
+          export PATH="$RUNNER_TEMP/cargo-serial:$PATH"
+          export DEVLOOP_TARGET_DIR="$RUNNER_TEMP/antt-full"
+          ./devloop.sh 2>&1 | tee "$RUNNER_TEMP/antt-full.log"
+          grep -Fx 'devloop green' "$RUNNER_TEMP/antt-full.log"
+      - name: Runner resources at end
+        if: always()
+        run: |
+          free -h
+          df -h .
+  rattle:
+    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/integration-full-gates-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [source-tests-and-logic, compiler-proofs]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate source tree, release pin and unchanged Rattle source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain=v1)"
+          (
+            index="$RUNNER_TEMP/integration-source-index"
+            test ! -e "$index"
+            export GIT_INDEX_FILE="$index"
+            git read-tree HEAD
+            git update-index --force-remove -- "$WORKFLOW_PATH"
+            actual="$(git write-tree)"
+            test "$actual" = "$EXPECTED_CANDIDATE_TREE"
+            printf 'Candidate %s source tree %s (excludes test workflow only)\n' "$GITHUB_SHA" "$actual"
+          )
+          git fetch --no-tags --depth=1 origin "$RELEASE_SOURCE"
+          test "$(git rev-parse FETCH_HEAD)" = "$RELEASE_SOURCE"
+          git diff --exit-code "$RELEASE_SOURCE" HEAD -- rattle x86-model .bazelrc .bazelversion MODULE.bazel WORKSPACE
+          printf 'Rattle source and x86 model identical to released source %s; integrated AnTT sources may be built by Bazel; released compiler is not a fresh bootstrap\n' "$RELEASE_SOURCE"
+          echo "Integrated AnTT tracked changes relative to the released compiler source:"
+          git diff --name-status "$RELEASE_SOURCE" HEAD -- antt
+          grep -qw avx2 /proc/cpuinfo
+          nproc
+          free -h
+          df -h .
+      - name: Install exact checksum-pinned released compiler
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d "$RUNNER_TEMP/tarksutra-release.XXXXXX")"
+          (
+            cd "$d"
+            curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 "https://github.com/BeastAyyG/TarkSutra/releases/download/$TAG/tarksutra-linux-x86_64.tar.gz" -o tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$ARCHIVE_SHA256" tarksutra-linux-x86_64.tar.gz | sha256sum --strict -c -
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER_SHA256" tarksutra-linux-x86_64/rattle | sha256sum --strict -c -
+            cmp tarksutra-linux-x86_64/rattle tarksutra-linux-x86_64/tarksutra-compiler
+          )
+          mkdir -p rattle/build
+          install -m 755 "$d/tarksutra-linux-x86_64/rattle" rattle/build/rattle
+          rattle/build/rattle --help
+          (cd rattle; test "$(bazel --version)" = "bazel $(cat .bazelversion)")
+      - name: Run the original full Rattle source, logic, library and example proofs
+        if: matrix.suite == 'source-tests-and-logic'
+        working-directory: rattle
+        run: |
+          set -euo pipefail
+          bazel test --define checked=off --jobs=2 --test_output=errors //... 2>&1 | tee "$RUNNER_TEMP/rattle-validation.log"
+          grep -Fx 'Executed 4092 out of 4092 tests: 4092 tests pass.' "$RUNNER_TEMP/rattle-validation.log"
+      - name: Run original compiler proof and verdict suite
+        if: matrix.suite == 'compiler-proofs'
+        working-directory: rattle
+        run: |
+          set -euo pipefail
+          bazel test --jobs=2 --test_output=errors //compiler:proved //compiler:verdicts 2>&1 | tee "$RUNNER_TEMP/rattle-validation.log"
+          grep -Fx 'Executed 307 out of 307 tests: 307 tests pass.' "$RUNNER_TEMP/rattle-validation.log"
+      - name: Runner resources and existing variant log (read only)
+        if: always()
+        run: |
+          free -h
+          df -h .
+          log='rattle/bazel-testlogs/tests/programs/variants_test/test.log'
+          if [[ -f "$log" ]]; then
+            echo '======= existing final variants test log tail ======='
+            tail -250 "$log"
+          fi

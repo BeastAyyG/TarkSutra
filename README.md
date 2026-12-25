@@ -10,6 +10,26 @@ TarkSutra is an experimental, self-hosting systems programming language and open
 > [!WARNING]
 > Research preview. The compiler executable is not itself formally verified or security-audited. Do not use it for production deployment or to check untrusted code, binaries, build files or proof caches.
 
+## Get started
+
+**[Download v0.1.0-preview.1 (Linux x86-64)](https://github.com/BeastAyyG/TarkSutra/releases/tag/v0.1.0-preview.1)** · [Installation and first program](docs/PREVIEW-RELEASE.md)
+
+The published archive contains the compiler and notices, not a standalone SDK or native Windows executable. The documented library/proof-enabled quickstart also requires the matching source checkout and Bazel.
+
+- **Linux x86-64 + AVX2:** released compiler and tested Linux quickstart.
+- **Windows:** WSL2 onboarding in the [installation guide](docs/PREVIEW-RELEASE.md#windows-wsl2); WSL2 execution has not been validated. Native Windows execution is not supported by this preview.
+- **macOS / ARM:** no released compiler for these platforms.
+
+For development: [Managed project SDK on main](docs/LOCAL-SDK.md) · [Build from source](rattle/README.md#building-from-source) · [Language guide](rattle/docs/GUIDE.md) · [AnTT primer](antt/docs/primer.md) · [Processor model](x86-model/README.md).
+
+For contributors: [Contributing](CONTRIBUTING.md) · [Engineering roadmap](ROADMAP.md) · [Security policy](SECURITY.md).
+
+### Compatibility during the transition
+
+The released archive provides the byte-identical `tarksutra-compiler` and legacy `rattle` executable names. The help text still says `usage: rattle`; use `--help` (`--version` is not supported). The separate managed project SDK on main uses `tools/tarksutra.py`, not a new standalone executable shipped in the archive.
+
+TarkSutra retains the `.rt` source extension, legacy build paths and source compatibility. A new source extension, native installer and editor integration are future work. Run `python3 tools/check_windows_paths.py` to check tracked paths on a native Windows checkout; this is not a native compiler test.
+
 ## What TarkSutra aims to do
 
 - Express preconditions, postconditions and functional correctness in the same workflow as systems programming.
@@ -37,19 +57,6 @@ This is TarkSutra source syntax (shown with approximate Rust highlighting), not 
 
 The proof obligations are stated over the compiler's intermediate representation (MIR). The original verified backend work concerns that representation and a model of x86-64 Linux; the source-to-MIR frontend is trusted. The self-hosting compiler executable includes components outside those theorems.
 
-## Get started
-
-- [Build the compiler from source](rattle/README.md#building-from-source)
-- [Language guide](rattle/docs/GUIDE.md) · [AnTT primer](antt/docs/primer.md) · [Processor model](x86-model/README.md)
-- [Preview release instructions](docs/PREVIEW-RELEASE.md) · [Downloads](https://github.com/BeastAyyG/TarkSutra/releases)
-- [Contributing](CONTRIBUTING.md) · [Engineering roadmap](ROADMAP.md) · [Security policy](SECURITY.md)
-
-### Compatibility during the transition
-
-TarkSutra currently retains the existing `.rt` source extension, compiler executable name `rattle` and internal repository paths for compatibility with the inherited build, test and proof infrastructure. These are legacy interfaces, not the public language name. A first-class TarkSutra command and a new source extension require a tested migration; they are not yet available.
-
-The compiler targets Linux x86-64 with AVX2. Windows users can follow the Linux build instructions inside WSL2; native Windows execution and actual WSL2 validation are not yet established. Run `python3 tools/check_windows_paths.py` to check tracked paths on a native checkout.
-
 ## Research and engineering
 
 | Component | What it contains |
@@ -62,8 +69,10 @@ Explore inherited research examples: [expression compiler](rattle/examples/exprc
 
 ### Current evidence
 
+- [Published Linux compiler preview](https://github.com/BeastAyyG/TarkSutra/releases/tag/v0.1.0-preview.1) on 2026-12-23; [split source-bootstrap and release run](https://github.com/BeastAyyG/TarkSutra/actions/runs/51267354067). Downloadable compiler, pinned source and checksum; no claim of native Windows support or compiler proof.
 - [Full source bootstrap](https://github.com/BeastAyyG/TarkSutra/actions/runs/51047315984): six stages finished on 2026-12-22; the last two matched byte for byte; a real compiled program printed `hello TarkSutra`. Bootstrap equality is not a formal proof of the compiler executable.
 - [Generator and Windows checkout checks](https://github.com/BeastAyyG/TarkSutra/actions/runs/51113971995): 174 original generator tests plus 3 argument regressions passed; clean native Windows checkout passed.
+- [Managed SDK acceptance](https://github.com/BeastAyyG/TarkSutra/actions/runs/51439962414): public-release quickstart plus positive and negative managed-project cases passed on Linux. [Limited example benchmark run](https://github.com/BeastAyyG/TarkSutra/actions/runs/51333930121) completed expression compiler and zlib checks; not a broad comparative benchmark.
 - [Engineering roadmap](ROADMAP.md) and [issue tracker](https://github.com/BeastAyyG/TarkSutra/issues) distinguish completed tests from ongoing full validation, native Windows research, proof checking and performance work.
 - [Portability research](docs/PORTABILITY-RESEARCH.md) documents the Windows filename fixes and further host/target work.
 

@@ -6,17 +6,20 @@ on:
       - 'tools/package_preview.py'
       - '.github/workflows/release-preview.yml'
       - '.github/workflows/release-helper-tests.yml'
-permissions:
-  contents: read
-  actions: read
+      - 'tools/test_release_security.py'
+permissions: {}
 jobs:
   unit:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+      - name: Check fixed transport and job-level permission guardrails
+        run: python3 -m unittest discover -s tools -p test_release_security.py -v
       - name: Shell syntax and checkpoint verification
         shell: bash
         run: |
@@ -40,6 +43,8 @@ jobs:
           if bash tools/split_bootstrap.sh digest "$scratch/big"; then exit 1; fi
   cache-preflight:
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
     timeout-minutes: 5
     steps:
       - name: Read configured free cache cap (no mutations)
