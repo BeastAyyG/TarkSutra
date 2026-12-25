@@ -23,7 +23,7 @@ Run the following as one Bash block. It stops on failure, checks the pinned sour
 (
   set -euo pipefail
 
-  if [[ "$(uname -m)" != x86_64 ]] ||
+  if [[ "$(uname -s)" != Linux || "$(uname -m)" != x86_64 ]] ||
      ! grep -qw avx2 /proc/cpuinfo; then
     echo "Requires x86-64 Linux with AVX2." >&2
     exit 1
@@ -45,13 +45,15 @@ Run the following as one Bash block. It stops on failure, checks the pinned sour
   cd TarkSutra
   test "$(git rev-parse HEAD)" = "$source_sha"
 
-  download="$(mktemp -d)"
-  download="$(cd "$download" && pwd -P)"
+  tmp_root="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+  download="$(mktemp -d "$tmp_root/tarksutra.XXXXXXXX")"
   trap 'rm -rf -- "$download"' EXIT
   base="$repo/releases/download/$tag"
 
-  curl -fL "$base/$archive" -o "$download/$archive"
-  curl -fL "$base/SHA256SUMS" -o "$download/SHA256SUMS"
+  curl -fL --proto '=https' --proto-redir '=https' \
+    "$base/$archive" -o "$download/$archive"
+  curl -fL --proto '=https' --proto-redir '=https' \
+    "$base/SHA256SUMS" -o "$download/SHA256SUMS"
   (
     cd "$download"
     printf '%s  %s\n' "$archive_sha" "$archive" | sha256sum -c -
