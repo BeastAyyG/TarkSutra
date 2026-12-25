@@ -28,6 +28,7 @@ jobs:
           set -euo pipefail
           git -C candidate rev-parse HEAD
           python3 candidate/examples/proved_decimal_argv/acceptance.py
+          python3 -m unittest discover -s candidate/examples/proved_decimal_argv -p test_acceptance.py -v
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: 249675a02b25415ae6456af04810283c08f3bc27
@@ -183,8 +184,7 @@ jobs:
         run: |
           set -euo pipefail
           root="$GITHUB_WORKSPACE/candidate/examples/proved_decimal_argv"
-          claim=bootstrap/recheck/claims/decimal_argv.antt
-          python3 "$root/acceptance.py" --negative-claim "$claim"
+          bash "$root/negative-claim.sh"
           export ANTT="$RUNNER_TEMP/decimal-argv-cargo/release/antt"
           export REAL_ANTT_CORE="$RUNNER_TEMP/decimal-argv-cargo/release/antt-core"
           export ANTT_CORE="$RUNNER_TEMP/decimal-argv-core-wrapper"
@@ -203,9 +203,17 @@ jobs:
           find "${caches[@]}" -type f -print0 | sort -zu | xargs -0 sha256sum > "$RUNNER_TEMP/decimal-argv-cache-current"
           cmp "$RUNNER_TEMP/decimal-argv-cache-manifest" "$RUNNER_TEMP/decimal-argv-cache-current"
           # Running with '-' asks the original script to prove, not assemble.
+          negative_log="$RUNNER_TEMP/decimal-argv-negative.log"
+          test ! -e "$negative_log"
+          test ! -L "$negative_log"
           status=0
-          bootstrap/recheck/recheck.sh decimal_argv - "${caches[@]}" > "$RUNNER_TEMP/decimal-argv-negative.log" 2>&1 || status=$?
-          cat "$RUNNER_TEMP/decimal-argv-negative.log"
+          (
+            set -o noclobber
+            bootstrap/recheck/recheck.sh decimal_argv - "${caches[@]}" > "$negative_log" 2>&1
+          ) || status=$?
+          test -f "$negative_log"
+          test ! -L "$negative_log"
+          cat "$negative_log"
           printf 'Negative recheck exit=%s\n' "$status"
           test "$status" -eq 1
           test -s "$WORK/final.core.antt"
@@ -223,7 +231,7 @@ jobs:
           # Require the actual semantic type mismatch on Final.theorem, not
           # malformed text, unbound names, setup, or resource errors. Fail
           # closed if the observed category differs; inspect actual logs.
-          python3 "$root/acceptance.py" --negative-log "$RUNNER_TEMP/decimal-argv-negative.log"
+          python3 "$root/acceptance.py" --negative-log < "$negative_log"
           sha256sum -c --quiet "$RUNNER_TEMP/decimal-argv-cache-roster.sha256"
           for cache in "${caches[@]}"; do
             test -d "$cache"

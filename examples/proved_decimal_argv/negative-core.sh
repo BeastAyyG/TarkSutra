@@ -7,7 +7,7 @@ set -u
 final=false both=false prev=
 for arg in "$@"; do
   case "$arg" in final.core.antt|*/final.core.antt) final=true;; esac
-  if [ "$prev" = --kernel ] && [ "$arg" = both ]; then both=true; fi
+  if [[ "$prev" == --kernel && "$arg" == both ]]; then both=true; fi
   prev=$arg
 done
 "$REAL_ANTT_CORE" "$@"
