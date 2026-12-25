@@ -1,0 +1,58 @@
+name: Appendvec scoped assurance diagnostic
+on:
+  push:
+    branches: [diagnostics/appendvec-scoped-assurance]
+    paths: ['.github/workflows/appendvec-scoped-assurance-diagnostic.yml']
+permissions:
+  contents: read
+concurrency:
+  group: appendvec-scoped-assurance-diagnostic
+  cancel-in-progress: false
+jobs:
+  scoped-assurance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+        working-directory: antt
+    env:
+      SOURCE_SHA: 68c6972180209e51bc376bb9def4abe9c0033cd5
+      RECORD_BLOB: c6039636984dcb374001c1628100da48405c77ee
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      DEVLOOP_TEST_POOL: "2"
+      RUST_TEST_THREADS: "1"
+      FMT_CHECK: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 68c6972180209e51bc376bb9def4abe9c0033cd5
+          persist-credentials: false
+      - name: Verify exact record-bearing source and resources
+        run: |
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          [[ "$(git hash-object crates/antt-appendvec/miri-checked)" == "$RECORD_BLOB" ]]
+          git rev-parse HEAD
+          cat crates/antt-appendvec/miri-checked
+          rustc --version
+          nproc
+          free -h
+          df -h .
+      - name: Run original appendvec-scoped devloop gate
+        run: |
+          # The original one-crate gate, not full workspace assurance.
+          # Use the same resource bounds as research-validation without
+          # skipping any checks of the scoped gate.
+          export TARKSUTRA_REAL_CARGO="$(command -v cargo)"
+          export TARKSUTRA_CARGO_LOCK="$RUNNER_TEMP/tarksutra-cargo.lock"
+          mkdir -p "$RUNNER_TEMP/cargo-serial"
+          cat >"$RUNNER_TEMP/cargo-serial/cargo" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec flock "$TARKSUTRA_CARGO_LOCK" "$TARKSUTRA_REAL_CARGO" "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/cargo-serial/cargo"
+          export PATH="$RUNNER_TEMP/cargo-serial:$PATH"
+          export DEVLOOP_TARGET_DIR="$RUNNER_TEMP/appendvec-assurance"
+          ./devloop.sh antt-appendvec
