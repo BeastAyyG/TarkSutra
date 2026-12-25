@@ -15,10 +15,14 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: antt
+        working-directory: source/antt
     env:
       SOURCE_SHA: 148ca3f0d7ff7a5686ce9fa2057a9904cfba42cc
       RECORD_BLOB: c6039636984dcb374001c1628100da48405c77ee
+      TOOLING_SHA: 679c5407553a0404991ee1f2221c62251e455b90
+      DEVLOOP_ORIGINAL_BLOB: 9ef05488347bfc9618ba9cbb9acc6d429f8fd556
+      DEVLOOP_CANDIDATE_BLOB: 0ea46ded527564567dcffba92c6266e71ebba774
+      HELPER_BLOB: ad39a524c773fd1848cf3c42e47e7ec5a552d9aa
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
       DEVLOOP_TEST_POOL: "2"
@@ -28,22 +32,41 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: 148ca3f0d7ff7a5686ce9fa2057a9904cfba42cc
+          path: source
           persist-credentials: false
-      - name: Verify exact record-bearing source and resources
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 679c5407553a0404991ee1f2221c62251e455b90
+          path: tooling
+          persist-credentials: false
+      - name: Verify source and apply exactly the reviewed orphan-checker tooling
         run: |
           [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
           [[ "$(git hash-object crates/antt-appendvec/miri-checked)" == "$RECORD_BLOB" ]]
-          git rev-parse HEAD
+          [[ "$(git hash-object devloop.sh)" == "$DEVLOOP_ORIGINAL_BLOB" ]]
+          [[ ! -e tools/orphan-modules/paths.py ]]
+          [[ "$(git -C "$GITHUB_WORKSPACE/tooling" rev-parse HEAD)" == "$TOOLING_SHA" ]]
+          [[ "$(git -C "$GITHUB_WORKSPACE/tooling" hash-object antt/devloop.sh)" == "$DEVLOOP_CANDIDATE_BLOB" ]]
+          [[ "$(git -C "$GITHUB_WORKSPACE/tooling" hash-object antt/tools/orphan-modules/paths.py)" == "$HELPER_BLOB" ]]
+          install -m 755 "$GITHUB_WORKSPACE/tooling/antt/devloop.sh" devloop.sh
+          mkdir -p tools/orphan-modules
+          install -m 644 "$GITHUB_WORKSPACE/tooling/antt/tools/orphan-modules/paths.py" tools/orphan-modules/paths.py
+          [[ "$(git hash-object devloop.sh)" == "$DEVLOOP_CANDIDATE_BLOB" ]]
+          [[ "$(git hash-object tools/orphan-modules/paths.py)" == "$HELPER_BLOB" ]]
+          [[ "$(git hash-object crates/antt-appendvec/miri-checked)" == "$RECORD_BLOB" ]]
+          status=$(git -C "$GITHUB_WORKSPACE/source" status --porcelain=v1 --untracked-files=all)
+          printf '%s\n' "$status"
+          [[ "$status" == $' M antt/devloop.sh\n?? antt/tools/orphan-modules/paths.py' ]]
+          printf 'Composite diagnostic source: %s plus reviewed tooling %s\n' "$SOURCE_SHA" "$TOOLING_SHA"
           cat crates/antt-appendvec/miri-checked
           rustc --version
           nproc
           free -h
           df -h .
-      - name: Run original appendvec-scoped devloop gate
+      - name: Run original appendvec-scoped devloop with reviewed tooling correction
         run: |
-          # The original one-crate gate, not full workspace assurance.
-          # Use the same resource bounds as research-validation without
-          # skipping any checks of the scoped gate.
+          # The original one-crate gate with the explicit-path bug correction,
+          # not full workspace assurance or a clean PR16-only result.
           export TARKSUTRA_REAL_CARGO="$(command -v cargo)"
           export TARKSUTRA_CARGO_LOCK="$RUNNER_TEMP/tarksutra-cargo.lock"
           mkdir -p "$RUNNER_TEMP/cargo-serial"
