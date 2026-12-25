@@ -17,7 +17,7 @@ jobs:
         shell: bash
         working-directory: antt
     env:
-      SOURCE_SHA: 68c6972180209e51bc376bb9def4abe9c0033cd5
+      SOURCE_SHA: 148ca3f0d7ff7a5686ce9fa2057a9904cfba42cc
       RECORD_BLOB: c6039636984dcb374001c1628100da48405c77ee
       CARGO_BUILD_JOBS: "2"
       CARGO_INCREMENTAL: "0"
@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: 68c6972180209e51bc376bb9def4abe9c0033cd5
+          ref: 148ca3f0d7ff7a5686ce9fa2057a9904cfba42cc
           persist-credentials: false
       - name: Verify exact record-bearing source and resources
         run: |
