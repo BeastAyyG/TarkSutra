@@ -3,7 +3,7 @@
 //! The elaborator consumes Rows, not only the complete Interface reader.
 //! Exercise the fallible metadata as consumed by the real loader.
 
-use antt_formats::rows::Rows;
+use antt_formats::rows::{Interface, Rows, TakesError};
 use serde_json::json;
 
 #[test]
@@ -30,9 +30,20 @@ fn loader_exposes_malformed_parameter_counts_as_errors() {
         json!(1.5),
         json!("1"),
         json!(true),
-        json!(u64::from(u32::MAX) + 1),
+        json!([]),
+        json!({}),
     ] {
         iface["takes"] = invalid;
-        assert!(Rows::from(&iface).takes.is_err());
+        assert_eq!(Rows::from(&iface).takes, Err(TakesError::NotUnsigned));
+        assert_eq!(
+            Interface::of_json(&iface).unwrap_err(),
+            "takes is not an unsigned integer"
+        );
     }
+    iface["takes"] = json!(u64::from(u32::MAX) + 1);
+    assert_eq!(Rows::from(&iface).takes, Err(TakesError::OutOfRange));
+    assert_eq!(
+        Interface::of_json(&iface).unwrap_err(),
+        "takes is past u32::MAX"
+    );
 }

@@ -1,0 +1,159 @@
+name: Compact takes same-host regression diagnostic
+on:
+  push:
+    branches: ['review/decoder-compact-takes-20261225']
+    paths: ['.github/workflows/compact-takes-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  same-host:
+    if: github.repository == 'BeastAyyG/TarkSutra' && github.ref == 'refs/heads/review/decoder-compact-takes-20261225'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE: 7dc8561aa5ce2754d4f034e6fd5333928213a236
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
+      RUST_TEST_THREADS: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compare known failed original test and compact typed candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$(git rev-parse HEAD)"
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -1)" = "$BASE"
+          git fetch --no-tags --depth=1 origin "$BASE"
+          git diff --name-only "$BASE" "$candidate" | sort
+          test "$(git diff --name-only "$BASE" "$candidate" | sort)" = "$(printf '%s\n' '.github/workflows/compact-takes-diagnostic.yml' 'antt/crates/antt-formats/src/rows.rs' 'antt/crates/antt-formats/tests/rows_loader.rs' | sort)"
+          cd antt
+          rustc --version
+          cargo --version
+          nproc
+          free -h
+          df -h .
+          ulimit -a
+          test -z "${RUSTFLAGS+x}${CARGO_ENCODED_RUSTFLAGS+x}${RUST_MIN_STACK+x}"
+          TEST=tests::modules::a_declaration_keyed_inside_many_blocks_does_not_overflow_the_stack
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/causal-stack/target"
+          export CARGO_BUILD_BUILD_DIR="$RUNNER_TEMP/causal-stack/build"
+          export ANTT_CACHE_DIR="$RUNNER_TEMP/causal-stack/antt-cache"
+          export TMPDIR="$RUNNER_TEMP/causal-stack/tmp"
+          mkdir -p "$TMPDIR" "$ANTT_CACHE_DIR"
+          result_file="$RUNNER_TEMP/compact-takes-results.tsv"
+          check_blob() {
+            test "$(git hash-object "$1")" = "$2"
+            printf '%s %s\n' "$2" "$1"
+          }
+          check_common() {
+            check_blob crates/antt-elab/src/tests/modules.rs 5543f5e93790cda1d3ce20f4c879e182d615d4f0
+            check_blob crates/antt-elab/src/artifact.rs 8a2d54c7f6728a44a5a6efdf8c9b1d82c41131dd
+          }
+          build_program() {
+            local report="$1"
+            # Invalidate the affected packages explicitly; do not rely on
+            # checkout mtime/fingerprint heuristics or reuse the old executable.
+            # Unaffected registry deps may be reused on the same runner.
+            cargo clean --locked -p antt-elab -p antt-formats -p antt-tree
+            if ! cargo test --locked -p antt-elab --lib --no-run --message-format=json-render-diagnostics > "$report"; then
+              python3 - "$report" <<'PY'
+          import json, sys
+          for line in open(sys.argv[1]):
+              try:
+                  data = json.loads(line)
+              except ValueError:
+                  continue
+              if data.get("reason") == "compiler-message":
+                  print(data["message"].get("rendered", ""))
+          PY
+              return 2
+            fi
+            PROGRAM="$(python3 - "$report" <<'PY'
+          import json, sys
+          choices = []
+          for line in open(sys.argv[1]):
+              try:
+                  data = json.loads(line)
+              except ValueError:
+                  continue
+              if (data.get("reason") == "compiler-artifact" and data.get("executable")
+                  and data["target"]["name"] == "antt_elab" and data["profile"]["test"]):
+                  assert data.get("fresh") is False, "reused test executable"
+                  choices.append(data["executable"])
+          assert len(set(choices)) == 1, choices
+          print(choices[0])
+          PY
+            )"
+            test -x "$PROGRAM"
+            hash=$(sha256sum "$PROGRAM" | cut -d' ' -f1)
+            printf 'Fresh original executable SHA-256: %s\n' "$hash"
+          }
+          run_exact() {
+            local variant="$1" rep="$2" log rc status
+            # Independent empty run-local storage, same path every repetition.
+            # The test itself uses the unchanged fixed 64 MiB thread.
+            rm -rf "$TMPDIR" "$ANTT_CACHE_DIR"
+            mkdir -p "$TMPDIR" "$ANTT_CACHE_DIR"
+            log="$RUNNER_TEMP/causal-stack-$variant-$rep.log"
+            set +e
+            (
+              cd crates/antt-elab
+              export CARGO_MANIFEST_DIR="$PWD"
+              timeout 900 "$PROGRAM" "$TEST" --exact --test-threads=1 --nocapture </dev/null
+            ) 2>&1 | tee "$log"
+            rc="${PIPESTATUS[0]}"
+            set -e
+            grep -Fq 'running 1 test' "$log" || { echo 'did not run one test'; exit 2; }
+            if [[ "$rc" == 0 ]] && grep -Fq 'test result: ok. 1 passed; 0 failed' "$log"; then
+              status=pass
+            elif [[ "$rc" == 101 ]] && grep -Fq 'f should find too little stack inside the blocks' "$log" &&
+              grep -Fq 'test result: FAILED. 0 passed; 1 failed' "$log"; then
+              status=original-assertion-failed
+            else
+              status=unexpected-error
+            fi
+            printf '%s\t%s\t%s\t%s\n' "$variant" "$rep" "$status" "$hash" | tee -a "$result_file"
+            if [[ "$status" == unexpected-error ]]; then
+              echo "Unexpected test status $rc; no causal comparison claim"
+              exit 2
+            fi
+          }
+          for variant in failed-baseline compact-candidate; do
+            echo "===== $variant ====="
+            if [[ "$variant" == failed-baseline ]]; then
+              git restore --source="$BASE" -- crates/antt-formats/src/rows.rs crates/antt-formats/tests/rows_loader.rs
+              check_blob crates/antt-formats/src/rows.rs ef2458c1ef4f7148791bc13c708a243ff01eda24
+              check_blob crates/antt-formats/tests/rows_loader.rs d82bfe3eb08eb600a9a714afbd530e8d2b499281
+            else
+              git restore --source="$candidate" -- crates/antt-formats/src/rows.rs crates/antt-formats/tests/rows_loader.rs
+              check_blob crates/antt-formats/src/rows.rs 1c8df84493c09dd7ecf2609ba92651107727303e
+              check_blob crates/antt-formats/tests/rows_loader.rs 22cc24fe529eb5189378fba9698fdaa5ed99b17f
+            fi
+            check_common
+            build_program "$RUNNER_TEMP/compact-takes-$variant-cargo.json"
+            for rep in 1 2; do run_exact "$variant" "$rep"; done
+            check_common
+            free -h
+            df -h .
+          done
+          cat "$result_file"
+          test "$(wc -l < "$result_file")" -eq 4
+          cargo fmt -p antt-formats -p antt-tree -- --check
+          cargo test --locked -p antt-formats -p antt-tree -j 2 -- --test-threads=1
+          git diff --exit-code
+          test "$(awk '$1=="failed-baseline" && $3=="original-assertion-failed"{n++} END { print n+0 }' "$result_file")" = 2
+          test "$(awk '$1=="compact-candidate" && $3=="pass"{n++} END { print n+0 }' "$result_file")" = 2
+          
+      - name: Report exact observed matrix and resources
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/compact-takes-results.tsv" ]]; then
+            cat "$RUNNER_TEMP/compact-takes-results.tsv"
+          fi
+          free -h
+          df -h .
+

@@ -753,7 +753,7 @@ pub struct Rows {
     /// each with [`Object::taken_at`]
     pub modules: Read<Vec<Read<(Module, Read<Option<String>>)>>>,
     pub beside_a_child: Read<Vec<String>>,
-    pub takes: Read<u32>,
+    pub takes: Result<u32, TakesError>,
     pub blocks: Read<Vec<Block>>,
     pub lines_named: Vec<String>,
     /// whether a row names another by its stable name
@@ -761,6 +761,23 @@ pub struct Rows {
 }
 
 type Read<T> = Result<T, String>;
+
+/// A malformed explicit `takes` field. Keep only the error category in the compact
+/// decoded rows; an ordinary diagnostic is allocated only when the reader reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TakesError {
+    NotUnsigned,
+    OutOfRange,
+}
+
+impl From<TakesError> for String {
+    fn from(why: TakesError) -> String {
+        match why {
+            TakesError::NotUnsigned => "takes is not an unsigned integer".into(),
+            TakesError::OutOfRange => "takes is past u32::MAX".into(),
+        }
+    }
+}
 
 impl From<&Value> for Rows {
     fn from(v: &Value) -> Rows {
@@ -815,11 +832,14 @@ impl<'v> Object<'v> {
         passes(self.0[TAKEN_AT].get(spelling))
     }
 
-    pub fn takes(self) -> Result<u32, String> {
+    pub fn takes(self) -> Result<u32, TakesError> {
         // Keep an omitted or null field compatible, but refuse a present malformed value.
         match self.0.get(TAKES) {
             None | Some(Value::Null) => Ok(0),
-            Some(v) => numbered(v, TAKES),
+            Some(v) => {
+                let n = v.as_u64().ok_or(TakesError::NotUnsigned)?;
+                u32::try_from(n).map_err(|_| TakesError::OutOfRange)
+            }
         }
     }
 
