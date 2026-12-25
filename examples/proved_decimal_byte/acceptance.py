@@ -65,129 +65,136 @@ def independent_mutations(good):
         yield name, bad, clause
 
 
-# Match the mathematical obligation, not the compiler-generated goal name.
-# The first clause was actually named "returns" in the pinned checker, while
-# the third was "returns-clause-unnamed-3". No label is guessed for clause 2.
+# Match the exact mathematical obligation and the observed generated label
+# together. All three labels/locations are from the same pinned checker,
+# confirmed in run 51761619877 / job 160017933980.
 EXPECTED_GOALS = {
-    1: "x < 48 → result ≡ 255",
-    2: "58 ≤ x → result ≡ 255",
-    3: "48 ≤ x → x < 58 → result + 48 ≡ x",
+    1: ("returns", "x < 48 → result ≡ 255"),
+    2: ("returns-clause-unnamed-2", "58 ≤ x → result ≡ 255"),
+    3: ("returns-clause-unnamed-3", "48 ≤ x → x < 58 → result + 48 ≡ x"),
 }
 _THEOREM_FAILURE = re.compile(
-    r"ERROR: .*BUILD\.bazel:\d+:\d+: Checking the theorem of //:program failed: "
+    r"ERROR: .*BUILD\.bazel:2:14: Checking the theorem of //:program failed: "
     r"\(Exit 1\): rattle failed: error executing RattleTheorem command "
     r"\(from _binary rule target //:program\) .*rattle theorem --crate-name program(?: .*)?"
 )
 _DECODER_REFUSAL = "error: `decode_decimal` has goals that its tactic doesn't prove"
-_GOAL = re.compile(
-    r"\s*goal (returns(?:-[A-Za-z0-9_-]+)?), line \d+\s*:\s*"
-    r"⟦([^⟧]+)⟧ where x = args\.x, result = \S+\s*"
-)
+_SOURCE_EXCERPT = [
+    " --> src/main.rt:4:1", "  |", "4 | fn decode_decimal(x: u8) -> u8", "  | ^",
+]
 
 
 def refused_contract(code, output, clause):
-    """Accept only one actual decoder theorem failure with its precise goal."""
+    """Accept only the observed decoder theorem failure for the exact goal."""
     if code != 1 or clause not in EXPECTED_GOALS:
         return False
     lines = output.splitlines()
-    # A setup, parser or unrelated theorem error cannot be redeemed by an
-    # isolated goal substring elsewhere in the log. Demand the exact ordered
-    # three error lines from the actual failed program theorem.
-    errors = [(i, s) for i, s in enumerate(lines) if s.startswith(("ERROR:", "error:"))]
+    # Indented error headers also count. A second setup/parser error must
+    # never be hidden by whitespace, or by a valid refusal elsewhere.
+    errors = [(i, s) for i, s in enumerate(lines)
+              if s.lstrip().lower().startswith("error:")]
     if len(errors) != 3:
         return False
     (_, theorem), (decoder_i, decoder), (end_i, end) = errors
     if (_THEOREM_FAILURE.fullmatch(theorem) is None
             or decoder != _DECODER_REFUSAL
-            or end != "ERROR: Build did NOT complete successfully"):
+            or end != "ERROR: Build did NOT complete successfully"
+            or any(s.strip() for s in lines[end_i + 1:])):
         return False
     block = lines[decoder_i + 1:end_i]
-    if not block or re.fullmatch(r"\s*--> src/main\.rt:\d+:\d+", block[0]) is None:
+    if block[:4] != _SOURCE_EXCERPT:
         return False
-    if not any(re.fullmatch(r"\s*\d+ \| fn decode_decimal\(x: u8\) -> u8", s) for s in block):
+    found = [(i, s) for i, s in enumerate(block)
+             if re.fullmatch(r"\s*found \d+ errors?\s*", s)]
+    target = [(i, s) for i, s in enumerate(block)
+              if re.fullmatch(r"\s*Target .* failed to build\s*", s)]
+    if (len(found) != 1 or len(target) != 1
+            or found[0][1] != "found 1 error"
+            or target[0][1] != "Target //:program failed to build"
+            or found[0][0] >= target[0][0]):
         return False
-    found = [i for i, s in enumerate(block) if s == "found 1 error"]
-    target = [i for i, s in enumerate(block) if s == "Target //:program failed to build"]
-    if len(found) != 1 or len(target) != 1 or found[0] >= target[0]:
+    name, formula = EXPECTED_GOALS[clause]
+    expected_goal = (f"    goal {name}, line 15 : ⟦{formula}⟧ "
+                     "where x = args.x, result = if-x-lt48.value")
+    goals = [(i, s) for i, s in enumerate(block) if s.lstrip().startswith("goal ")]
+    if len(goals) != 1 or goals[0][1] != expected_goal:
         return False
-    diagnostic = block[:found[0]]
-    goals = [(i, _GOAL.fullmatch(s)) for i, s in enumerate(diagnostic)
-             if s.lstrip().startswith("goal ")]
-    if len(goals) != 1 or goals[0][1] is None:
+    goal_i = goals[0][0]
+    # All three actual refusals include a consistent generated proof
+    # import, declaration and tactic template, in that order before the
+    # one-error summary. A quoted/import-only imitation is insufficient.
+    symbol = f"decode_decimal-{name}"
+    required = (
+        f"      from Rattle.program.crate.needs use {symbol}-goal",
+        f"      pub {symbol} {{𝓁}} : {symbol}-goal {{𝓁}}",
+        f"      {symbol} known = grind_qf",
+    )
+    positions = [[i for i, s in enumerate(block) if s == line] for line in required]
+    if any(len(p) != 1 for p in positions):
         return False
-    goal_i, match = goals[0]
-    name, formula = match.groups()
-    numbered = re.fullmatch(r"returns-clause-unnamed-(\d+)", name)
-    if numbered and int(numbered.group(1)) != clause:
-        return False
-    # Only insignificant whitespace is normalized; every operator, variable
-    # and constant must agree with the pinned source clause exactly.
-    if " ".join(formula.split()) != EXPECTED_GOALS[clause]:
-        return False
-    import_line = f"from Rattle.program.crate.needs use decode_decimal-{name}-goal"
-    return sum(s.strip() == import_line for s in diagnostic[goal_i + 1:]) == 1
+    import_i, pub_i, tactic_i = (p[0] for p in positions)
+    return 4 <= goal_i < import_i < pub_i < tactic_i < found[0][0]
 
 
 def refusal_regressions():
-    """Offline parser tests from actual captured job 159327382921 excerpts.
+    """Offline parser regressions using the complete three actual build logs.
 
-    These two captures are real digit and low-sentinel outputs, selected
-    line-for-line (with CI timestamps omitted). The high-sentinel goal was
-    not run; its expectation comes solely from the exact source contract.
-    Adversarial variants below are synthetic NEGATIVE tests, not proof logs.
+    Captured from 51761619877/job 160017933980, removing only the GitHub
+    Actions timestamp prefix. Altered logs below are synthetic negative tests,
+    never evidence of a compiler execution.
     """
-    digit = """ERROR: /home/runner/work/_temp/decimal-acceptance/workspace/BUILD.bazel:2:14: Checking the theorem of //:program failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _binary rule target //:program) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name program --output bazel-out/k8-fastbuild/bin/program.theorem --threads 12 --logic-hashes ... (remaining 107 arguments skipped)
-error: `decode_decimal` has goals that its tactic doesn't prove
- --> src/main.rt:4:1
-4 | fn decode_decimal(x: u8) -> u8
-    goal returns-clause-unnamed-3, line 15 : ⟦48 ≤ x → x < 58 → result + 48 ≡ x⟧ where x = args.x, result = if-x-lt48.value
-      from Rattle.program.crate.needs use decode_decimal-returns-clause-unnamed-3-goal
-found 1 error
-Target //:program failed to build
-ERROR: Build did NOT complete successfully"""
-    low = """ERROR: /home/runner/work/_temp/decimal-acceptance/workspace/BUILD.bazel:2:14: Checking the theorem of //:program failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _binary rule target //:program) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name program --output bazel-out/k8-fastbuild/bin/program.theorem --threads 12 --logic-hashes ... (remaining 107 arguments skipped)
-error: `decode_decimal` has goals that its tactic doesn't prove
- --> src/main.rt:4:1
-4 | fn decode_decimal(x: u8) -> u8
-    goal returns, line 15 : ⟦x < 48 → result ≡ 255⟧ where x = args.x, result = if-x-lt48.value
-      from Rattle.program.crate.needs use decode_decimal-returns-goal
-found 1 error
-Target //:program failed to build
-ERROR: Build did NOT complete successfully"""
-    require(refused_contract(1, digit, 3), "captured digit refusal rejected")
-    require(refused_contract(1, low, 1), "captured low-sentinel refusal rejected")
-    require(not refused_contract(1, low, 2) and not refused_contract(1, digit, 2),
-            "unrun high-sentinel incorrectly inferred from other goals")
-    require(not refused_contract(0, low, 1), "successful build accepted as refusal")
-    require(not refused_contract(2, low, 1), "unrelated exit code accepted")
-    require(not refused_contract(-9, low, 1), "terminated build accepted")
-    require(not refused_contract(1, low.replace("x < 48 → result ≡ 255",
-                                                "x < 48 → result ≡ 254"), 1),
-            "wrong formula accepted")
-    require(not refused_contract(1, low.replace("decode_decimal-returns-goal",
-                                                "another_function-returns-goal"), 1),
-            "foreign goal binding accepted")
-    require(not refused_contract(1, low.replace("RattleTheorem", "RattleTyping"), 1),
-            "non-theorem action accepted")
-    require(not refused_contract(1, low.replace("//:program failed", "//:other failed"), 1),
-            "foreign theorem target accepted")
-    require(not refused_contract(1, "ERROR: setup failed\n" + low, 1),
-            "setup failure plus diagnostic accepted")
-    require(not refused_contract(1, low.replace(_DECODER_REFUSAL, "error: unexpected token"), 1),
-            "parser failure accepted")
-    require(not refused_contract(1, low.replace(_DECODER_REFUSAL,
-                                                _DECODER_REFUSAL.replace("decode_decimal", "other")), 1),
-            "foreign decoder diagnostic accepted")
-    require(not refused_contract(1, low.replace("src/main.rt:4:1", "src/other.rt:4:1"), 1),
-            "foreign source location accepted")
-    require(not refused_contract(1, low.replace("goal returns,", "goal returns-clause-unnamed-2,")
-                                 .replace("decode_decimal-returns-goal", "decode_decimal-returns-clause-unnamed-2-goal"), 1),
-            "wrong numbered goal accepted despite matching expression")
-    require(not refused_contract(1, low.replace("found 1 error", "found 2 errors"), 1),
-            "multiple errors accepted")
-    require(not refused_contract(1, low.replace("    goal returns,", "    -- goal returns,"), 1),
-            "quoted goal text accepted")
-    print("PASS: captured digit/low goal parser and adversarial refusal regressions", flush=True)
+    fixtures = {
+        "digit-off-by-one": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //:program (0 packages loaded, 0 targets configured)\nAnalyzing: target //:program (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //:program (0 packages loaded, 0 targets configured).\n[6 / 10] Checking the theorem of //:program; 1s processwrapper-sandbox\nERROR: /home/runner/work/_temp/decimal-acceptance/workspace/BUILD.bazel:2:14: Checking the theorem of //:program failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _binary rule target //:program) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name program --output bazel-out/k8-fastbuild/bin/program.theorem --threads 12 --logic-hashes ... (remaining 107 arguments skipped)\n\nUse --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging\nerror: `decode_decimal` has goals that its tactic doesn't prove\n --> src/main.rt:4:1\n  |\n4 | fn decode_decimal(x: u8) -> u8\n  | ^\n      this-call : ThisCall\n      args : { x : ℕ; }\n      ranges : { x : args.x < (2 ^ 8); }\n      if-x-lt48 : { is : 48 ≤ args.x; }\n      if-x-lt58 : { is : args.x < 58; }\n      -- no longer known: if-x-lt48, if-x-lt58\n      if-x-lt48 : { value : ℕ; branch :\n      | inl way\n        if-x-lt48 : { is : args.x < 48; }\n        value-is : if-x-lt48.value ≡ 255\n      | inr way\n        if-x-lt48 : { is : 48 ≤ args.x; }\n        if-x-lt58 : { value : ℕ; branch :\n        | inl way\n          if-x-lt58 : { is : args.x < 58; }\n          value-is : if-x-lt58.value ≡ args.x - 47\n        | inr way\n          if-x-lt58 : { is : 58 ≤ args.x; }\n          value-is : if-x-lt58.value ≡ 255\n        }\n        ranges-if-x-lt58 : { value : if-x-lt58.value < (2 ^ 8); }\n        value-is : if-x-lt48.value ≡ if-x-lt58.value\n      }\n      ranges-if-x-lt48 : { value : if-x-lt48.value < (2 ^ 8); }\n    goal returns-clause-unnamed-3, line 15 : ⟦48 ≤ x → x < 58 → result + 48 ≡ x⟧ where x = args.x, result = if-x-lt48.value\n    if a goal is false, fix the code, its contract or an invariant\n    otherwise answer each goal in proofs/, like this:\n      from RattleGenerated.Prelude use ThisTarget\n      mod proofs ⦃this_target : ThisTarget⦄ where\n      from Rattle.program.crate.needs use decode_decimal-returns-clause-unnamed-3-goal\n      pub decode_decimal-returns-clause-unnamed-3 {𝓁} : decode_decimal-returns-clause-unnamed-3-goal {𝓁}\n      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.\n      decode_decimal-returns-clause-unnamed-3 known = grind_qf\n\nfound 1 error\nTarget //:program failed to build\nUse --verbose_failures to see the command lines of failed build steps.\nINFO: Elapsed time: 2.440s, Critical Path: 2.01s\nINFO: 4 processes: 2 internal, 2 processwrapper-sandbox.\nERROR: Build did NOT complete successfully",
+        "low-sentinel": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //:program (0 packages loaded, 0 targets configured)\nAnalyzing: target //:program (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //:program (0 packages loaded, 0 targets configured).\nERROR: /home/runner/work/_temp/decimal-acceptance/workspace/BUILD.bazel:2:14: Checking the theorem of //:program failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _binary rule target //:program) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name program --output bazel-out/k8-fastbuild/bin/program.theorem --threads 12 --logic-hashes ... (remaining 107 arguments skipped)\n\nUse --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging\nerror: `decode_decimal` has goals that its tactic doesn't prove\n --> src/main.rt:4:1\n  |\n4 | fn decode_decimal(x: u8) -> u8\n  | ^\n      this-call : ThisCall\n      args : { x : ℕ; }\n      ranges : { x : args.x < (2 ^ 8); }\n      if-x-lt48 : { is : 48 ≤ args.x; }\n      if-x-lt58 : { is : args.x < 58; }\n      -- no longer known: if-x-lt48, if-x-lt58\n      if-x-lt48 : { value : ℕ; branch :\n      | inl way\n        if-x-lt48 : { is : args.x < 48; }\n        value-is : if-x-lt48.value ≡ 254\n      | inr way\n        if-x-lt48 : { is : 48 ≤ args.x; }\n        if-x-lt58 : { value : ℕ; branch :\n        | inl way\n          if-x-lt58 : { is : args.x < 58; }\n          value-is : if-x-lt58.value ≡ args.x - 48\n        | inr way\n          if-x-lt58 : { is : 58 ≤ args.x; }\n          value-is : if-x-lt58.value ≡ 255\n        }\n        ranges-if-x-lt58 : { value : if-x-lt58.value < (2 ^ 8); }\n        value-is : if-x-lt48.value ≡ if-x-lt58.value\n      }\n      ranges-if-x-lt48 : { value : if-x-lt48.value < (2 ^ 8); }\n    goal returns, line 15 : ⟦x < 48 → result ≡ 255⟧ where x = args.x, result = if-x-lt48.value\n      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.\n      -- The hypotheses hold, and the goal fails, where it asks for `std.Path.◌≡◌ known.if-x-lt48.value 255`, at `known.if-x-lt48.value` = `254`, `known.args.x` = `0`\n    if a goal is false, fix the code, its contract or an invariant\n    otherwise answer each goal in proofs/, like this:\n      from RattleGenerated.Prelude use ThisTarget\n      mod proofs ⦃this_target : ThisTarget⦄ where\n      from Rattle.program.crate.needs use decode_decimal-returns-goal\n      pub decode_decimal-returns {𝓁} : decode_decimal-returns-goal {𝓁}\n      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.\n      decode_decimal-returns known = grind_qf\n\nfound 1 error\nTarget //:program failed to build\nUse --verbose_failures to see the command lines of failed build steps.\nINFO: Elapsed time: 2.070s, Critical Path: 1.77s\nINFO: 4 processes: 2 internal, 2 processwrapper-sandbox.\nERROR: Build did NOT complete successfully",
+        "high-sentinel": "Computing main repo mapping: \nLoading: \nLoading: 0 packages loaded\nAnalyzing: target //:program (0 packages loaded, 0 targets configured)\nAnalyzing: target //:program (0 packages loaded, 0 targets configured)\n\nINFO: Analyzed target //:program (0 packages loaded, 0 targets configured).\nERROR: /home/runner/work/_temp/decimal-acceptance/workspace/BUILD.bazel:2:14: Checking the theorem of //:program failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _binary rule target //:program) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name program --output bazel-out/k8-fastbuild/bin/program.theorem --threads 12 --logic-hashes ... (remaining 107 arguments skipped)\n\nUse --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging\nerror: `decode_decimal` has goals that its tactic doesn't prove\n --> src/main.rt:4:1\n  |\n4 | fn decode_decimal(x: u8) -> u8\n  | ^\n      this-call : ThisCall\n      args : { x : ℕ; }\n      ranges : { x : args.x < (2 ^ 8); }\n      if-x-lt48 : { is : 48 ≤ args.x; }\n      if-x-lt58 : { is : args.x < 58; }\n      -- no longer known: if-x-lt48, if-x-lt58\n      if-x-lt48 : { value : ℕ; branch :\n      | inl way\n        if-x-lt48 : { is : args.x < 48; }\n        value-is : if-x-lt48.value ≡ 255\n      | inr way\n        if-x-lt48 : { is : 48 ≤ args.x; }\n        if-x-lt58 : { value : ℕ; branch :\n        | inl way\n          if-x-lt58 : { is : args.x < 58; }\n          value-is : if-x-lt58.value ≡ args.x - 48\n        | inr way\n          if-x-lt58 : { is : 58 ≤ args.x; }\n          value-is : if-x-lt58.value ≡ 254\n        }\n        ranges-if-x-lt58 : { value : if-x-lt58.value < (2 ^ 8); }\n        value-is : if-x-lt48.value ≡ if-x-lt58.value\n      }\n      ranges-if-x-lt48 : { value : if-x-lt48.value < (2 ^ 8); }\n    goal returns-clause-unnamed-2, line 15 : ⟦58 ≤ x → result ≡ 255⟧ where x = args.x, result = if-x-lt48.value\n    if a goal is false, fix the code, its contract or an invariant\n    otherwise answer each goal in proofs/, like this:\n      from RattleGenerated.Prelude use ThisTarget\n      mod proofs ⦃this_target : ThisTarget⦄ where\n      from Rattle.program.crate.needs use decode_decimal-returns-clause-unnamed-2-goal\n      pub decode_decimal-returns-clause-unnamed-2 {𝓁} : decode_decimal-returns-clause-unnamed-2-goal {𝓁}\n      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.\n      decode_decimal-returns-clause-unnamed-2 known = grind_qf\n\nfound 1 error\nTarget //:program failed to build\nUse --verbose_failures to see the command lines of failed build steps.\nINFO: Elapsed time: 2.003s, Critical Path: 1.74s\nINFO: 4 processes: 2 internal, 2 processwrapper-sandbox.\nERROR: Build did NOT complete successfully",
+    }
+    for mutation, _, _, clause in MUTATIONS:
+        actual = fixtures[mutation]
+        require(refused_contract(1, actual, clause), f"captured {mutation} refusal rejected")
+        for other in EXPECTED_GOALS:
+            if other != clause:
+                require(not refused_contract(1, actual, other), "incorrect clause inferred")
+    low = fixtures["low-sentinel"]
+    digit = fixtures["digit-off-by-one"]
+    adversarial = (
+        ("wrong formula", low.replace("x < 48 → result ≡ 255", "x < 48 → result ≡ 254")),
+        ("foreign goal binding", low.replace("decode_decimal-returns-goal", "another_function-returns-goal")),
+        ("non-theorem action", low.replace("RattleTheorem", "RattleTyping")),
+        ("foreign theorem target", low.replace("//:program failed", "//:other failed")),
+        ("setup error", "ERROR: setup failed\n" + low),
+        ("parser error", low.replace(_DECODER_REFUSAL, "error: unexpected token")),
+        ("foreign decoder", low.replace(_DECODER_REFUSAL, _DECODER_REFUSAL.replace("decode_decimal", "other"))),
+        ("wrong source path", low.replace("src/main.rt:4:1", "src/other.rt:4:1")),
+        ("wrong source span", low.replace("src/main.rt:4:1", "src/main.rt:999:5").replace(
+            "4 | fn decode_decimal", "999 | fn decode_decimal")),
+        ("wrong numbered goal", low.replace("goal returns,", "goal returns-clause-unnamed-2,").replace(
+            "decode_decimal-returns", "decode_decimal-returns-clause-unnamed-2")),
+        ("arbitrary goal label", low.replace("goal returns,", "goal returns-random,").replace(
+            "decode_decimal-returns", "decode_decimal-returns-random")),
+        ("wrong result mapping", low.replace("where x = args.x, result = if-x-lt48.value",
+                                             "where x = args.x, result = unrelated")),
+        ("wrong goal line", low.replace("goal returns, line 15", "goal returns, line 99")),
+        ("multiple errors", low.replace("found 1 error", "found 2 errors")),
+        ("indented extra error", low.replace("found 1 error", "  error: unrelated parse failure\nfound 1 error")),
+        ("quoted goal", low.replace("    goal returns,", "    -- goal returns,")),
+        ("missing pub declaration", "\n".join(s for s in low.splitlines()
+                                               if not s.strip().startswith("pub decode_decimal-returns"))),
+        ("missing tactic template", "\n".join(s for s in low.splitlines()
+                                               if not s.strip().startswith("decode_decimal-returns known"))),
+        ("wrong tactic template", low.replace("decode_decimal-returns known = grind_qf",
+                                               "decode_decimal-returns known = other_tactic")),
+        ("extra structured goal", low.replace("found 1 error",
+                                               "    goal returns, line 15 : ⟦x < 48 → result ≡ 255⟧ "
+                                               "where x = args.x, result = if-x-lt48.value\nfound 1 error")),
+        ("extra summary", low.replace("found 1 error", "found 2 errors\nfound 1 error")),
+        ("trailing output", low + "\nother failure"),
+    )
+    for label, output in adversarial:
+        require(output != low and not refused_contract(1, output, 1), f"{label} accepted")
+    for exit_code in (0, 2, -9):
+        require(not refused_contract(exit_code, low, 1), f"exit {exit_code} accepted as refusal")
+    require(not refused_contract(1, digit, 1), "digit refusal accepted as low sentinel")
+    print("PASS: all three complete captured refusal logs and adversarial regressions", flush=True)
 
 
 def main():
