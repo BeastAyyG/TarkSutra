@@ -14,7 +14,7 @@ TarkSutra is an experimental, self-hosting systems programming language and open
 
 **[Download v0.1.0-preview.1 (Linux x86-64)](https://github.com/BeastAyyG/TarkSutra/releases/tag/v0.1.0-preview.1)** · [Installation and first program](docs/PREVIEW-RELEASE.md)
 
-The published archive contains the compiler and notices, not a standalone SDK or native Windows executable. Building a program also requires the matching source checkout and Bazel.
+The published archive contains the compiler and notices, not a standalone SDK or native Windows executable. The documented library/proof-enabled quickstart also requires the matching source checkout and Bazel.
 
 - **Linux x86-64 + AVX2:** released compiler and tested Linux quickstart.
 - **Windows:** WSL2 onboarding in the [installation guide](docs/PREVIEW-RELEASE.md#windows-wsl2); WSL2 execution has not been validated. Native Windows execution is not supported by this preview.
