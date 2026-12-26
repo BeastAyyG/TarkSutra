@@ -1,0 +1,49 @@
+name: Original proved decimal byte parser
+on:
+  pull_request:
+    paths:
+      - 'examples/proved_decimal_byte/**'
+      - '.github/workflows/proved-decimal-byte.yml'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  TAG: v0.1.0-preview.1
+  SOURCE: 249675a02b25415ae6456af04810283c08f3bc27
+  COMPILER: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+  ARCHIVE: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
+jobs:
+  proof-and-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: v0.1.0-preview.1
+          path: source
+          persist-credentials: false
+      - name: Verify exact public release and install
+        run: |
+          set -euo pipefail
+          test "$(git -C source rev-parse HEAD)" = "$SOURCE"
+          grep -qw avx2 /proc/cpuinfo
+          d="$RUNNER_TEMP/decimal-download"
+          mkdir "$d"
+          (
+            cd "$d"
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 "https://github.com/BeastAyyG/TarkSutra/releases/download/$TAG/tarksutra-linux-x86_64.tar.gz" -o tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$ARCHIVE" tarksutra-linux-x86_64.tar.gz | sha256sum --strict -c -
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER" tarksutra-linux-x86_64/rattle | sha256sum --strict -c -
+            cmp tarksutra-linux-x86_64/rattle tarksutra-linux-x86_64/tarksutra-compiler
+          )
+          mkdir -p source/rattle/build
+          install -m 755 "$d/tarksutra-linux-x86_64/rattle" source/rattle/build/rattle
+      - name: Prove original decoder, exhaust all bytes, require actual mutation refusal
+        run: python3 tooling/examples/proved_decimal_byte/acceptance.py --toolchain source --scratch "$RUNNER_TEMP/decimal-acceptance"
