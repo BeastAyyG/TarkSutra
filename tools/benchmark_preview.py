@@ -22,6 +22,26 @@ SUITES = {
     "exprc": ["//examples/exprc/cli"],
     "zlib": ["//examples/zlib:programs"],
 }
+# Fixed, bounded choices. Never interpolate caller-supplied text into a flag.
+MAX_BAZEL_JOBS = 256
+BAZEL_JOB_FLAGS = tuple(f"--jobs={n}" for n in range(1, MAX_BAZEL_JOBS + 1))
+
+
+def bazel_jobs_flag(jobs):
+    if type(jobs) is not int or not 1 <= jobs <= MAX_BAZEL_JOBS:
+        raise ValueError(f"jobs must be an integer from 1 to {MAX_BAZEL_JOBS}")
+    return BAZEL_JOB_FLAGS[jobs - 1]
+
+
+def parse_jobs(value):
+    try:
+        jobs = int(value)
+        bazel_jobs_flag(jobs)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"jobs must be an integer from 1 to {MAX_BAZEL_JOBS}"
+        ) from exc
+    return jobs
 
 
 def sha(path):
@@ -41,7 +61,7 @@ def run(argv, *, cwd, limit, stdin=None, stderr):
     with stderr.open("wb") as err:
         p = subprocess.run(
             argv, cwd=cwd, input=stdin, stdout=subprocess.PIPE,
-            stderr=err, timeout=limit, check=True,
+            stderr=err, timeout=limit, check=True, shell=False,
         )
     return p.stdout, time.monotonic() - start
 
@@ -67,7 +87,8 @@ def main():
     p.add_argument("--compiler-sha256", required=True)
     p.add_argument("--source-commit", required=True)
     p.add_argument("--repeats", type=int, default=5)
-    p.add_argument("--jobs", type=int, default=2)
+    p.add_argument("--jobs", type=parse_jobs, default=2,
+                   help=f"Bazel job count (1-{MAX_BAZEL_JOBS}; default: 2)")
     p.add_argument("--build-seconds", type=int, default=18000)
     p.add_argument("--run-seconds", type=int, default=120)
     a = p.parse_args()
@@ -156,7 +177,7 @@ def main():
         bazel, "--nosystem_rc", "--nohome_rc",
         f"--output_user_root={out / 'bazel-root'}",
     ]
-    flags = [f"--jobs={a.jobs}", "--define=checked=off"]
+    flags = [bazel_jobs_flag(a.jobs), "--define=checked=off"]
     if a.suite == "zlib":
         flags.append("--define=variant=faster")
 

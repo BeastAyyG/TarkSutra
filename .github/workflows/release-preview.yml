@@ -67,9 +67,9 @@ jobs:
           rustc --print sysroot
           find "$(rustc --print sysroot)" -name COPYRIGHT-library.html -print -quit | grep .
           # Read the pinned Rust build configuration, never execute it.
-          curl --fail --silent --show-error --location --retry 3 https://raw.githubusercontent.com/rust-lang/rust/d453bdd8f/src/ci/docker/scripts/musl.sh -o "$RUNNER_TEMP/rust-musl.sh"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 https://raw.githubusercontent.com/rust-lang/rust/d453bdd8f/src/ci/docker/scripts/musl.sh -o "$RUNNER_TEMP/rust-musl.sh"
           grep -Fx "MUSL=musl-1.2.5" "$RUNNER_TEMP/rust-musl.sh"
-          curl --fail --silent --show-error --location --retry 3 https://musl.libc.org/releases/musl-1.2.5.tar.gz -o "$RUNNER_TEMP/musl.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 https://musl.libc.org/releases/musl-1.2.5.tar.gz -o "$RUNNER_TEMP/musl.tar.gz"
           printf "%s  %s\n" a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 "$RUNNER_TEMP/musl.tar.gz" | sha256sum -c -
           tar -xOzf "$RUNNER_TEMP/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$RUNNER_TEMP/musl-COPYRIGHT"
           test -s "$RUNNER_TEMP/musl-COPYRIGHT"
@@ -164,9 +164,9 @@ jobs:
           rustc --print sysroot
           find "$(rustc --print sysroot)" -name COPYRIGHT-library.html -print -quit | grep .
           # Read the pinned Rust build configuration, never execute it.
-          curl --fail --silent --show-error --location --retry 3 https://raw.githubusercontent.com/rust-lang/rust/d453bdd8f/src/ci/docker/scripts/musl.sh -o "$RUNNER_TEMP/rust-musl.sh"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 https://raw.githubusercontent.com/rust-lang/rust/d453bdd8f/src/ci/docker/scripts/musl.sh -o "$RUNNER_TEMP/rust-musl.sh"
           grep -Fx "MUSL=musl-1.2.5" "$RUNNER_TEMP/rust-musl.sh"
-          curl --fail --silent --show-error --location --retry 3 https://musl.libc.org/releases/musl-1.2.5.tar.gz -o "$RUNNER_TEMP/musl.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 https://musl.libc.org/releases/musl-1.2.5.tar.gz -o "$RUNNER_TEMP/musl.tar.gz"
           printf "%s  %s\n" a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4 "$RUNNER_TEMP/musl.tar.gz" | sha256sum -c -
           tar -xOzf "$RUNNER_TEMP/musl.tar.gz" musl-1.2.5/COPYRIGHT > "$RUNNER_TEMP/musl-COPYRIGHT"
           test -s "$RUNNER_TEMP/musl-COPYRIGHT"
