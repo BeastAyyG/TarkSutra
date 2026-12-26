@@ -1,0 +1,261 @@
+name: Independent original decimal argv proof recheck
+on:
+  pull_request:
+    paths:
+      - 'examples/proved_decimal_argv/**'
+      - '.github/workflows/dual-kernel-decimal-argv.yml'
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  decimal-argv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+      COMPILER_SHA: f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75
+      ARCHIVE_SHA: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
+      TAG: v0.1.0-preview.1
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: candidate
+          persist-credentials: false
+      - name: Check exact candidate source and independent oracle roster
+        run: |
+          set -euo pipefail
+          git -C candidate rev-parse HEAD
+          python3 candidate/examples/proved_decimal_argv/acceptance.py
+          python3 -m unittest discover -s candidate/examples/proved_decimal_argv -p test_acceptance.py -v
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 249675a02b25415ae6456af04810283c08f3bc27
+          path: producer
+          persist-credentials: false
+      - name: Install pinned public compiler and prove confined original argv program
+        working-directory: producer/rattle
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --exit-code
+          test ! -e examples/decimal_argv
+          cp -a "$GITHUB_WORKSPACE/candidate/examples/proved_decimal_argv/producer" examples/decimal_argv
+          diff -r "$GITHUB_WORKSPACE/candidate/examples/proved_decimal_argv/producer" examples/decimal_argv
+          grep -qw avx2 /proc/cpuinfo
+          nproc; free -h; df -h .
+          d="$RUNNER_TEMP/decimal-preview"
+          mkdir "$d"
+          (
+            cd "$d"
+            curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
+              "https://github.com/BeastAyyG/TarkSutra/releases/download/$TAG/tarksutra-linux-x86_64.tar.gz" -o tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$ARCHIVE_SHA" tarksutra-linux-x86_64.tar.gz | sha256sum --strict -c -
+            tar -xzf tarksutra-linux-x86_64.tar.gz
+            printf '%s  %s\n' "$COMPILER_SHA" tarksutra-linux-x86_64/rattle | sha256sum --strict -c -
+            cmp tarksutra-linux-x86_64/rattle tarksutra-linux-x86_64/tarksutra-compiler
+          )
+          mkdir -p build
+          install -m 755 "$d/tarksutra-linux-x86_64/rattle" build/rattle
+          bazel --version
+          test "$(bazel --version)" = "bazel $(cat .bazelversion)"
+          bazel build --define checked=off --jobs=2 //examples/decimal_argv
+          bin=$(realpath bazel-bin)
+          test -d "$bin/bazel/checked_linux_logic"
+          bazel aquery --define checked=off --output=text \
+            'mnemonic("RattleVerdict", //examples/decimal_argv:decimal_argv)' > "$RUNNER_TEMP/decimal-argv-action.txt"
+          grep -oF 'bazel/checked_linux_logic' "$RUNNER_TEMP/decimal-argv-action.txt"
+          grep -oF 'examples/decimal_argv/decimal_argv.verdict.cache' "$RUNNER_TEMP/decimal-argv-action.txt"
+          # The original collector's only optional unmatched compiler-logic glob
+          # is handled as in the previously validated independent cat run.
+          shopt -s nullglob
+          compiler_logic=("$bin"/compiler/*logic)
+          shopt -u nullglob
+          old_status=0
+          bootstrap/recheck/caches.sh examples/decimal_argv > "$RUNNER_TEMP/decimal-argv-original.txt" || old_status=$?
+          if [ "$old_status" -ne 0 ]; then
+            test "$old_status" -eq 2 && test "${#compiler_logic[@]}" -eq 0
+          fi
+          bash -O nullglob bootstrap/recheck/caches.sh examples/decimal_argv > "$RUNNER_TEMP/decimal-argv-caches.txt"
+          if [ "$old_status" -eq 0 ]; then
+            cmp "$RUNNER_TEMP/decimal-argv-original.txt" "$RUNNER_TEMP/decimal-argv-caches.txt"
+          fi
+          cat "$RUNNER_TEMP/decimal-argv-caches.txt"
+          test "$(head -n 1 "$RUNNER_TEMP/decimal-argv-caches.txt")" = "$bin/bazel/checked_linux_logic"
+          verdict="$bin/examples/decimal_argv/decimal_argv.verdict.cache"
+          test "$(tail -n 1 "$RUNNER_TEMP/decimal-argv-caches.txt")" = "$verdict"
+          sha256sum "$RUNNER_TEMP/decimal-argv-caches.txt" > "$RUNNER_TEMP/decimal-argv-cache-roster.sha256"
+          mapfile -t caches < "$RUNNER_TEMP/decimal-argv-caches.txt"
+          test "${#caches[@]}" -gt 2
+          for cache in "${caches[@]}"; do
+            case "$cache" in "$bin"/*) ;; *) echo "Cache outside Bazel bin"; exit 1;; esac
+            test -d "$cache"
+            special=$(find "$cache" ! -type f ! -type d -print -quit)
+            test -z "$special"
+          done
+          test -n "$(find "$verdict" -maxdepth 1 -type f -name 'Program*.oantt' -print -quit)"
+          test -n "$(find "$verdict" -maxdepth 1 -type f -name 'Quoted*.oantt' -print -quit)"
+          find "${caches[@]}" -type f -print0 | sort -zu | xargs -0 sha256sum > "$RUNNER_TEMP/decimal-argv-cache-manifest"
+          sha256sum "$RUNNER_TEMP/decimal-argv-cache-manifest"
+          test -f "$bin/examples/decimal_argv/decimal_argv"
+          install -m 755 "$bin/examples/decimal_argv/decimal_argv" "$RUNNER_TEMP/decimal-argv-producer"
+          sha256sum "$RUNNER_TEMP/decimal-argv-producer"
+          bazel shutdown
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 249675a02b25415ae6456af04810283c08f3bc27
+          path: verifier
+          persist-credentials: false
+      - name: Independently build the exact locked-source checker
+        working-directory: verifier/antt
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustc --version --verbose
+          cargo build --locked --release -p antt -p antt-core --target-dir "$RUNNER_TEMP/decimal-argv-cargo"
+          sha256sum "$RUNNER_TEMP/decimal-argv-cargo/release/antt" "$RUNNER_TEMP/decimal-argv-cargo/release/antt-core"
+      - name: Recheck independently authored claim with both kernels and run exhaustive ELF oracle
+        working-directory: verifier/rattle
+        env:
+          KERNEL: both
+          JOBS: "2"
+          JOB_MEMORY: "3"
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --exit-code
+          test ! -e build/rattle
+          root="$GITHUB_WORKSPACE/candidate/examples/proved_decimal_argv"
+          test ! -e examples/decimal_argv
+          cp -a "$root/producer" examples/decimal_argv
+          for name in decimal_argv.antt decimal_argv.crates decimal_argv.same; do
+            test ! -e "bootstrap/recheck/claims/$name"
+            cp "$root/claims/$name" "bootstrap/recheck/claims/$name"
+          done
+          diff -r "$root/producer" examples/decimal_argv
+          for name in decimal_argv.antt decimal_argv.crates decimal_argv.same; do
+            cmp "$root/claims/$name" "bootstrap/recheck/claims/$name"
+          done
+          git diff --exit-code
+          export ANTT="$RUNNER_TEMP/decimal-argv-cargo/release/antt"
+          export ANTT_CORE="$RUNNER_TEMP/decimal-argv-cargo/release/antt-core"
+          export WORK="$RUNNER_TEMP/decimal-argv-positive"
+          mapfile -t caches < "$RUNNER_TEMP/decimal-argv-caches.txt"
+          test "${#caches[@]}" -gt 2
+          sha256sum -c --quiet "$RUNNER_TEMP/decimal-argv-cache-roster.sha256"
+          for cache in "${caches[@]}"; do
+            test -d "$cache"
+            test ! -L "$cache"
+            special=$(find "$cache" ! -type f ! -type d -print -quit)
+            test -z "$special"
+          done
+          find "${caches[@]}" -type f -print0 | sort -zu | xargs -0 sha256sum > "$RUNNER_TEMP/decimal-argv-cache-current"
+          cmp "$RUNNER_TEMP/decimal-argv-cache-manifest" "$RUNNER_TEMP/decimal-argv-cache-current"
+          printf 'KERNEL=%s; fresh pinned verifier/tools; no hostile-compiler sandbox claimed\n' "$KERNEL"
+          /usr/bin/time -v bootstrap/recheck/recheck.sh decimal_argv "$RUNNER_TEMP/decimal-argv-reference" "${caches[@]}"
+          test -x "$RUNNER_TEMP/decimal-argv-reference"
+          cat "$WORK/final.core.antt"
+          test "$(grep -c '^-- it rests on .*; axioms: none$' "$WORK/final.listing")" = 2
+          grep -F 'axioms: none' "$WORK/final.listing"
+          sha256sum bootstrap/recheck/claims/decimal_argv.antt examples/decimal_argv/specs/Lib.antt \
+            "$WORK/final.core.antt" "$WORK/final.listing" "$RUNNER_TEMP/decimal-argv-reference"
+          file "$RUNNER_TEMP/decimal-argv-reference"
+          python3 "$root/acceptance.py" --elf "$RUNNER_TEMP/decimal-argv-producer" --elf "$RUNNER_TEMP/decimal-argv-reference"
+          sha256sum -c --quiet "$RUNNER_TEMP/decimal-argv-cache-roster.sha256"
+          for cache in "${caches[@]}"; do
+            test -d "$cache"
+            test ! -L "$cache"
+            special=$(find "$cache" ! -type f ! -type d -print -quit)
+            test -z "$special"
+          done
+          find "${caches[@]}" -type f -print0 | sort -zu | xargs -0 sha256sum > "$RUNNER_TEMP/decimal-argv-cache-current"
+          cmp "$RUNNER_TEMP/decimal-argv-cache-manifest" "$RUNNER_TEMP/decimal-argv-cache-current"
+          git diff --exit-code
+      - name: Reject a false independent exit claim at the actual final core checker
+        working-directory: verifier/rattle
+        env:
+          KERNEL: both
+          JOBS: "2"
+          JOB_MEMORY: "3"
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE/candidate/examples/proved_decimal_argv"
+          bash "$root/negative-claim.sh"
+          export ANTT="$RUNNER_TEMP/decimal-argv-cargo/release/antt"
+          export REAL_ANTT_CORE="$RUNNER_TEMP/decimal-argv-cargo/release/antt-core"
+          export ANTT_CORE="$RUNNER_TEMP/decimal-argv-core-wrapper"
+          install -m 755 "$root/negative-core.sh" "$ANTT_CORE"
+          export NEGATIVE_CORE_RECORD="$RUNNER_TEMP/decimal-argv-negative-core-result"
+          test ! -e "$NEGATIVE_CORE_RECORD"
+          export WORK="$RUNNER_TEMP/decimal-argv-negative"
+          mapfile -t caches < "$RUNNER_TEMP/decimal-argv-caches.txt"
+          sha256sum -c --quiet "$RUNNER_TEMP/decimal-argv-cache-roster.sha256"
+          for cache in "${caches[@]}"; do
+            test -d "$cache"
+            test ! -L "$cache"
+            special=$(find "$cache" ! -type f ! -type d -print -quit)
+            test -z "$special"
+          done
+          find "${caches[@]}" -type f -print0 | sort -zu | xargs -0 sha256sum > "$RUNNER_TEMP/decimal-argv-cache-current"
+          cmp "$RUNNER_TEMP/decimal-argv-cache-manifest" "$RUNNER_TEMP/decimal-argv-cache-current"
+          # Running with '-' asks the original script to prove, not assemble.
+          negative_log="$RUNNER_TEMP/decimal-argv-negative.log"
+          test ! -e "$negative_log"
+          test ! -L "$negative_log"
+          status=0
+          (
+            set -o noclobber
+            bootstrap/recheck/recheck.sh decimal_argv - "${caches[@]}" > "$negative_log" 2>&1
+          ) || status=$?
+          test -f "$negative_log"
+          test ! -L "$negative_log"
+          cat "$negative_log"
+          printf 'Negative recheck exit=%s\n' "$status"
+          test "$status" -eq 1
+          test -s "$WORK/final.core.antt"
+          # The generated proof program must be byte-identical to the positive
+          # case. Only the independently parsed external claim has changed.
+          cmp "$RUNNER_TEMP/decimal-argv-positive/final.core.antt" "$WORK/final.core.antt"
+          sha256sum "$RUNNER_TEMP/decimal-argv-positive/final.core.antt" "$WORK/final.core.antt"
+          echo 'Positive and negative generated final theorem source is byte-identical.'
+          test -s "$WORK/claim.cache/Claim.Wanted.oantt"
+          echo 'Independent negative claim source was accepted into its claim cache.'
+          record=$(cat "$NEGATIVE_CORE_RECORD")
+          printf 'Final core invocation record: %s\n' "$record"
+          test "$record" = 'true 1'
+          # Pinned antt-core uses status 1 for several refusal categories.
+          # Require the actual semantic type mismatch on Final.theorem, not
+          # malformed text, unbound names, setup, or resource errors. Fail
+          # closed if the observed category differs; inspect actual logs.
+          python3 "$root/acceptance.py" --negative-log < "$negative_log"
+          sha256sum -c --quiet "$RUNNER_TEMP/decimal-argv-cache-roster.sha256"
+          for cache in "${caches[@]}"; do
+            test -d "$cache"
+            test ! -L "$cache"
+            special=$(find "$cache" ! -type f ! -type d -print -quit)
+            test -z "$special"
+          done
+          find "${caches[@]}" -type f -print0 | sort -zu | xargs -0 sha256sum > "$RUNNER_TEMP/decimal-argv-cache-current"
+          cmp "$RUNNER_TEMP/decimal-argv-cache-manifest" "$RUNNER_TEMP/decimal-argv-cache-current"
+          git diff --exit-code
+          echo 'Negative cache roster and hashes are unchanged.'
+          echo 'PASS actual KERNEL=both final core checker refused the independent false exit claim; no negative ELF.'
+      - name: Resource and diagnostic evidence
+        if: always()
+        run: |
+          free -h
+          df -h .
+          for dir in "$RUNNER_TEMP/decimal-argv-positive" "$RUNNER_TEMP/decimal-argv-negative"; do
+            if test -d "$dir"; then
+              for log in "$dir"/claim.cache.log "$dir"/terms.cache.log "$dir"/build.cache.log "$dir"/proof.log "$dir"/errors; do
+                if test -f "$log"; then
+                  echo "==== ${dir##*/}/${log##*/} ===="
+                  tail -n 60 "$log"
+                fi
+              done
+            fi
+          done

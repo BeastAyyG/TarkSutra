@@ -1,0 +1,32 @@
+name: Historical proof-evidence integrity
+on:
+  pull_request:
+    paths:
+      - 'tools/proof_evidence.py'
+      - 'tools/test_proof_evidence.py'
+      - 'evidence/cat-independent-recheck-v1.json'
+      - 'docs/PROOF-EVIDENCE.md'
+      - '.github/workflows/proof-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  record-and-source-bytes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: tooling
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 249675a02b25415ae6456af04810283c08f3bc27
+          path: source
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Offline record mutation tests and exact released source bytes
+        working-directory: tooling
+        run: |
+          python3 -m unittest discover -s tools -p test_proof_evidence.py -v
+          python3 tools/proof_evidence.py evidence/cat-independent-recheck-v1.json --source-root ../source

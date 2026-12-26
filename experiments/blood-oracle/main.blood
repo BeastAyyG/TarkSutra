@@ -1,0 +1,20 @@
+namespace sidecar
+
+// Experimental, independent ASCII reference. Not an AnTT proof.
+pub fn decode_byte(b: u64) -> u64 {
+    if b >= 48 && b <= 57 { b - 48 } else { 255 }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for b in 0u64..256u64 {
+        let result = decode_byte(b)
+        std.sys.Stdio.write_out("${b},${result}\n")?
+    }
+}
+
+test "all byte values" {
+    for b in 0u64..256u64 {
+        let expected = if b < 48 || b > 57 { 255u64 } else { b - 48 }
+        assert decode_byte(b) == expected
+    }
+}

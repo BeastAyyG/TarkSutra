@@ -1,0 +1,97 @@
+name: Release split helper tests
+on:
+  pull_request:
+    paths:
+      - 'tools/split_bootstrap.sh'
+      - 'tools/package_preview.py'
+      - '.github/workflows/release-preview.yml'
+      - '.github/workflows/release-helper-tests.yml'
+      - 'tools/test_release_security.py'
+permissions: {}
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Check fixed transport and job-level permission guardrails
+        run: python3 -m unittest discover -s tools -p test_release_security.py -v
+      - name: Shell syntax and checkpoint verification
+        shell: bash
+        run: |
+          bash -n tools/split_bootstrap.sh
+          python3 -m py_compile tools/package_preview.py
+          scratch="$(mktemp -d)"
+          printf 'original' > "$scratch/checkpoint"
+          chmod +x "$scratch/checkpoint"
+          sha="$(bash tools/split_bootstrap.sh digest "$scratch/checkpoint")"
+          test "$sha" = "$(sha256sum "$scratch/checkpoint" | cut -d' ' -f1)"
+          bash tools/split_bootstrap.sh verify "$scratch/checkpoint" "$sha"
+          printf 'tampered' >> "$scratch/checkpoint"
+          if bash tools/split_bootstrap.sh verify "$scratch/checkpoint" "$sha"; then exit 1; fi
+          if bash tools/split_bootstrap.sh verify "$scratch/checkpoint" ""; then exit 1; fi
+          ln -s checkpoint "$scratch/symlink"
+          if bash tools/split_bootstrap.sh digest "$scratch/symlink"; then exit 1; fi
+          chmod -x "$scratch/checkpoint"
+          if bash tools/split_bootstrap.sh digest "$scratch/checkpoint"; then exit 1; fi
+          truncate -s 536870913 "$scratch/big"
+          chmod +x "$scratch/big"
+          if bash tools/split_bootstrap.sh digest "$scratch/big"; then exit 1; fi
+  cache-preflight:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    timeout-minutes: 5
+    steps:
+      - name: Read configured free cache cap (no mutations)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          used="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes)"
+          echo "Active cache bytes: $used"
+          if limit="$(gh api -H "X-GitHub-Api-Version: 2026-03-10" "repos/$GITHUB_REPOSITORY/actions/cache/storage-limit" --jq .max_cache_size_gb 2>"$RUNNER_TEMP/cache-limit.error")"; then
+            :
+          elif grep -Fxq 'gh: Please ensure your account has a valid payment method on file to access this service. (HTTP 402)' "$RUNNER_TEMP/cache-limit.error"; then
+            # GitHub documents custom limits as payment-method opt-in, and 10 GB is included.
+            # https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+            limit=10
+            echo "Exact no-payment-method response; documented default cap applies."
+          else
+            cat "$RUNNER_TEMP/cache-limit.error" >&2
+            exit 1
+          fi
+          [[ "$limit" =~ ^[0-9]+$ && "$used" =~ ^[0-9]+$ ]]
+          (( limit > 0 && limit <= 10 && used + 536870912 < limit * 1000000000 && used + 536870912 < 9000000000 ))
+          echo "Verified free cache cap $limit GB and active usage $used bytes."
+  draft-preflight:
+    if: github.repository == 'BeastAyyG/TarkSutra' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'review/preview-draft-identity'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: v0.1.0-preview.1
+      SOURCE_SHA: 249675a02b25415ae6456af04810283c08f3bc27
+      DRAFT_URL: https://github.com/BeastAyyG/TarkSutra/releases/tag/untagged-b7adf0277e603a2d92f7
+      DRAFT_TITLE: TarkSutra v0.1.0-preview.1 (Linux x86-64)
+    steps:
+      - name: Read pending draft identity without mutation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.type)" = commit
+          # GitHub draft REST tag_name can be a temporary untagged-* value.
+          # Resolve the pending tag through GraphQL (as gh release does).
+          id="$(gh api graphql -f query='query($owner:String!,$name:String!,$tagName:String!){repository(owner:$owner,name:$name){release(tagName:$tagName){databaseId isDraft}}}' -f owner=BeastAyyG -f name=TarkSutra -f tagName="$TAG" --jq '.data.repository.release | select(.isDraft) | .databaseId')"
+          [[ "$id" =~ ^[0-9]+$ ]]
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)" = "$id"
+          draft="$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")"
+          jq -e --arg url "$DRAFT_URL" --arg title "$DRAFT_TITLE" --argjson id "$id" '.id == $id and .html_url == $url and .name == $title and .draft and .prerelease and (.assets | length == 0)' <<< "$draft" >/dev/null
+          printf 'Verified exact existing empty draft ID %s for %s\n' "$id" "$SOURCE_SHA"

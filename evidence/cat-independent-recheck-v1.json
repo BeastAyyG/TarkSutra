@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "record_kind": "historical_cat_independent_recheck",
+  "release": {
+    "tag": "v0.1.0-preview.1",
+    "source_commit": "249675a02b25415ae6456af04810283c08f3bc27",
+    "archive_sha256": "bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee",
+    "compiler_sha256": "f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75"
+  },
+  "run": {
+    "id": 51552451077,
+    "job_id": 159327559405,
+    "url": "https://github.com/BeastAyyG/TarkSutra/actions/runs/51552451077/job/159327559405",
+    "producer_source_commit": "249675a02b25415ae6456af04810283c08f3bc27",
+    "verifier_source_commit": "249675a02b25415ae6456af04810283c08f3bc27",
+    "observed_date_utc": "2026-12-24",
+    "conclusion": "success"
+  },
+  "scope": {
+    "program": "original upstream cat example",
+    "target_model": "x86_64 Linux",
+    "claim_type": "Inputs -> Claim {0,0}",
+    "kernel_mode": "both",
+    "native_extensions": [
+      "nat",
+      "char",
+      "string"
+    ],
+    "allowed_axioms": [
+      "Prim.Axiom.lem",
+      "Prim.Axiom.ac"
+    ],
+    "used_axioms": [],
+    "no_axiom_listings": 2,
+    "source_claim_comparison": "passed",
+    "always": "AlwaysOfCalls Copying",
+    "ensures": "EndsOfCalls Copying and Exits status calls",
+    "may_panic": false,
+    "total": null,
+    "detaches": true,
+    "limit": null,
+    "termination_proved": false,
+    "compiler_executable_verified": false,
+    "source_to_mir_verified": false,
+    "hostile_compiler_sandbox_established": false,
+    "original_decoder_independently_rechecked": false
+  },
+  "oracle": {
+    "embedded_nul": "passed",
+    "empty_input": "passed"
+  },
+  "source_file_sha256": {
+    "rattle/bootstrap/recheck/claims/cat.antt": "fea7cdbf1c84fc667b3755ffd350bbc08651c9536ad0b3711352b8705a28ca69",
+    "rattle/bootstrap/recheck/claims/cat.same": "2c187f2819594372582fa09955ff00523ab406a298fe20e8eb93f63fde51d4b5",
+    "rattle/bootstrap/recheck/claims/cat.crates": "3e34e25f417a47ad1a6e8f709c33da75fcef9c786b3e5c2c69b3ab92de64319d",
+    "rattle/tests/programs/cat/specs/Lib.antt": "5b0b9724007138906aff7671d93ba10f59c68e980eba481f3b1faed7fedc6d8e",
+    "rattle/bootstrap/recheck/recheck.sh": "ea9e1a8a5917ee57cc99303ef5791de90db65f76b24df0cc39ddb3e10fdce83f"
+  },
+  "artifact_sha256": {
+    "tarksutra-linux-x86_64.tar.gz": "bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee",
+    "rattle": "f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75",
+    "producer-cat": "ba81ad48646e243bb6ae3655d46ead153eefb3381e969db2b43f7eed4635f84f",
+    "antt": "29684b6d6f71b1d287dc106effeb9253d537441d5547bb7184c321e026815132",
+    "antt-core": "2b36b01c8db0363faada31270b86bfc33b77700fd3fb68cbe3d74eca398b2d0a",
+    "final.core.antt": "a315a59f5912f49e74919684255454094dabc86d1c43d8c24b9b0c461804a3ff",
+    "final.listing": "f3f425077242021509baaa6448073ffb06866101d0f92f4acb5103ff48976a3c",
+    "cat-rechecked": "0080694689a2e473c71d97c4c2d52a2aa159cec38bc2785989688911513be679"
+  }
+}

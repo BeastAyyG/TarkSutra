@@ -1,0 +1,113 @@
+name: Experimental Blood differential oracle
+on:
+  pull_request:
+    paths:
+      - 'experiments/blood-oracle/**'
+      - '.github/workflows/blood-oracle.yml'
+permissions:
+  contents: read
+jobs:
+  blood-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: experiment
+          persist-credentials: false
+      - name: Run guard tests and install the checksum-pinned Blood release
+        run: |
+          set -euo pipefail
+          cd experiment/experiments/blood-oracle
+          python3 -m unittest -v
+          clang --version
+          work="$RUNNER_TEMP/blood-toolchain"
+          mkdir "$work"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
+            https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz -o "$work/release.tar.gz"
+          printf '%s  %s\n' 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a "$work/release.tar.gz" | sha256sum --strict -c -
+          python3 - "$work" <<'PY'
+          import pathlib, sys, tarfile
+          p = pathlib.Path(sys.argv[1])
+          with tarfile.open(p / "release.tar.gz") as t:
+              for m in t.getmembers():
+                  path = pathlib.PurePosixPath(m.name)
+                  if path.is_absolute() or ".." in path.parts or not (m.isfile() or m.isdir()):
+                      raise SystemExit("unexpected release archive member")
+              t.extractall(p, filter="data")
+          PY
+          export BLOOD_TOOLCHAIN=local BLOOD_CACHE_DIR="$HOME/.cache/tarksutra-blood-oracle"
+          export BLOOD_CC="$(command -v clang)"
+          "$work/blood" version | tee "$RUNNER_TEMP/blood-version.txt"
+          grep -E '^blood 0\.0\.23 ' "$RUNNER_TEMP/blood-version.txt"
+          "$work/blood" check
+          "$work/blood" test --engine vm
+          mut="$RUNNER_TEMP/blood-negative"
+          mkdir "$mut"
+          cp main.blood package.blood "$mut"
+          python3 - "$mut/main.blood" <<'PY_MUT'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          old = "if b >= 48 && b <= 57 { b - 48 } else { 255 }"
+          new = "if b >= 48 && b <= 57 { b - 47 } else { 255 }"
+          s = p.read_text()
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, new))
+          PY_MUT
+          (
+            cd "$mut"
+            "$work/blood" check
+            rc=0
+            "$work/blood" test --engine vm > "$RUNNER_TEMP/blood-negative.log" 2>&1 || rc=$?
+            cat "$RUNNER_TEMP/blood-negative.log"
+            test "$rc" -ne 0
+            grep -F 'assertion_failed: 1 != 0' "$RUNNER_TEMP/blood-negative.log"
+            grep -F 'executed=1 passed=0 failed=1 skipped=0 refused=0' "$RUNNER_TEMP/blood-negative.log"
+          )
+          "$work/blood" test
+          "$work/blood" run > "$RUNNER_TEMP/blood-roster.txt"
+          python3 compare.py < "$RUNNER_TEMP/blood-roster.txt"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 94ba47930fcc8c5cfc5194fa7448802bf21458e1
+          path: decoder
+          persist-credentials: false
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: 249675a02b25415ae6456af04810283c08f3bc27
+          path: source
+          persist-credentials: false
+      - name: Fresh proof-producing TarkSutra decoder and three-way agreement
+        working-directory: source/rattle
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 249675a02b25415ae6456af04810283c08f3bc27
+          test "$(git -C "$GITHUB_WORKSPACE/decoder" rev-parse HEAD)" = 94ba47930fcc8c5cfc5194fa7448802bf21458e1
+          git diff --exit-code
+          test ! -e examples/decimal_argv
+          root="$GITHUB_WORKSPACE/decoder/examples/proved_decimal_argv"
+          python3 "$root/acceptance.py"
+          cp -a "$root/producer" examples/decimal_argv
+          diff -r "$root/producer" examples/decimal_argv
+          grep -F 'proved = True' examples/decimal_argv/BUILD.bazel
+          grep -F 'axioms = []' examples/decimal_argv/BUILD.bazel
+          d="$RUNNER_TEMP/tarksutra-release"
+          mkdir "$d"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 \
+            https://github.com/BeastAyyG/TarkSutra/releases/download/v0.1.0-preview.1/tarksutra-linux-x86_64.tar.gz -o "$d/archive.tar.gz"
+          printf '%s  %s\n' bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee "$d/archive.tar.gz" | sha256sum --strict -c -
+          tar -C "$d" -xzf "$d/archive.tar.gz"
+          printf '%s  %s\n' f4d876899f2d9836f8f09e56bfcf66f4159ca0611248b1d97a76530cc70f2a75 "$d/tarksutra-linux-x86_64/rattle" | sha256sum --strict -c -
+          cmp "$d/tarksutra-linux-x86_64/rattle" "$d/tarksutra-linux-x86_64/tarksutra-compiler"
+          mkdir -p build
+          install -m 755 "$d/tarksutra-linux-x86_64/rattle" build/rattle
+          grep -qw avx2 /proc/cpuinfo
+          test "$(bazel --version)" = "bazel $(cat .bazelversion)"
+          bazel build --define checked=off --jobs=2 //examples/decimal_argv
+          elf="$(realpath bazel-bin/examples/decimal_argv/decimal_argv)"
+          test -f "$elf"
+          python3 "$root/acceptance.py" --elf "$elf"
+          python3 "$GITHUB_WORKSPACE/experiment/experiments/blood-oracle/compare.py" --elf "$elf" < "$RUNNER_TEMP/blood-roster.txt"
+          git diff --exit-code
+          bazel shutdown

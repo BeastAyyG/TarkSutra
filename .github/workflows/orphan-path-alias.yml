@@ -1,0 +1,42 @@
+name: Explicit module path orphan guard
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "antt/devloop.sh"
+      - "antt/tools/orphan-modules/**"
+      - ".github/workflows/orphan-path-alias.yml"
+permissions:
+  contents: read
+jobs:
+  checker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: antt
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Run the exact orphan block on the source tree
+        run: |
+          bash -n devloop.sh
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          source = Path("devloop.sh").read_text()
+          start = 'echo "== orphan modules'
+          stop = 'echo "== the generators below'
+          assert source.count(start) == source.count(stop) == 1
+          assert source.index(start) < source.index(stop)
+          block = source[source.index(start):source.index(stop)]
+          assert "find crates kernels" in block
+          (Path(os.environ["RUNNER_TEMP"]) / "orphan-gate.sh").write_text(
+              "set -euo pipefail\n" + block
+          )
+          PY
+          bash "$RUNNER_TEMP/orphan-gate.sh"
+      - name: Verify the real refiner module compiles unchanged
+        run: cargo check --locked -p antt-refiner -j 2
