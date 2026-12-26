@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+// TarkSutra original: decode one ASCII decimal byte, not Unicode.
+#[total]
+fn decode_decimal(x: u8) -> u8
+    ensures { x < 48 → result ≡ 255 }
+    ensures { 58 ≤ x → result ≡ 255 }
+    ensures { 48 ≤ x → x < 58 → result + 48 ≡ x }
+{
+    if x < 48 {
+        255
+    } else if x < 58 {
+        x - 48
+    } else {
+        255
+    }
+}
+
+// Confined argv adapter: Linux argv cannot carry NUL; empty argument means byte 0.
+#[total]
+fn decoded(x: u8) -> u8
+    ensures { specs.Decoded x result }
+{
+    decode_decimal(x)
+}
+
+#[total]
+fn decode_argument(bytes: &[u8]) -> u8
+    ensures { specs.Argument bytes.now result }
+{
+    match bytes {
+        [] => decoded(0),
+        [byte] => decoded(*byte),
+        _ => 254,
+    }
+}
+
+#[total]
+fn main() -> u8
+    ensures { specs.Status this-call.inputs.arguments result }
+{
+    let mut arguments = std::env::args();
+    let Some(_program) = arguments.next_bytes() else {
+        return 254;
+    };
+    let Some(bytes) = arguments.next_bytes() else {
+        return 254;
+    };
+    match arguments.next_bytes() {
+        Some(_) => 254,
+        None => decode_argument(bytes),
+    }
+}

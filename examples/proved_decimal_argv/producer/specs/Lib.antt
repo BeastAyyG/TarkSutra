@@ -1,0 +1,23 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Independent source-level mathematical claim vocabulary, not generated contracts.
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌+◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- Each domain partition determines precisely one returned natural value.
+abbrev pub Decoded : (byte result : ℕ) → Type 0
+Decoded x result =
+    (x < 48 → result ≡ 255)
+    × (58 ≤ x → result ≡ 255)
+    × (48 ≤ x → x < 58 → result + 48 ≡ x)
+
+-- An empty argument represents the zero byte; a singleton represents itself.
+abbrev pub Argument : List ℕ → ℕ → Type 0
+Argument [] result = Decoded 0 result
+Argument (byte ∷ []) result = Decoded byte result
+Argument _ result = result ≡ 254
+
+-- Ignore argv[0] content, but require exactly two arguments in the model.
+abbrev pub Status : List (List ℕ) → ℕ → Type 0
+Status (_ ∷ value ∷ []) result = Argument value result
+Status _ result = result ≡ 254

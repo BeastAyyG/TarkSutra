@@ -1,0 +1,29 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Explicit equality between the compiler-created guarantee and the source claim.
+-- strings_are relates the modeled starting arguments to their observed byte lists.
+from RattleGenerated.Prelude use ThisTarget
+mod Guarantee ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.decimal_argv.contracts use main-guarantee
+from Rattle.decimal_argv.specs use Status
+from RattleGuarantees.Guarantee use Claim, NoIo, usual_assumptions
+from RattleLinuxInputs.Inputs use Inputs
+from RattleStatements.Io.Models use strings_are
+from std.Bool use false
+from std.List use List
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+abbrev wanted : (arguments : List (List ℕ)) → Claim {0, 0}
+wanted arguments = record {
+  always = NoIo;
+  ensures = λ status _. Status arguments status;
+  may_panic = false;
+  total = some usual_assumptions;
+  detaches = false;
+  limit = none;
+}
+
+its_claim {𝓁} : (inputs : Inputs) → main-guarantee {𝓁} inputs ≡ wanted inputs.arguments
+its_claim inputs = λ i. wanted (strings_are inputs.arguments i)
