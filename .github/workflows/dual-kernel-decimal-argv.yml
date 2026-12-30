@@ -19,7 +19,7 @@ jobs:
       ARCHIVE_SHA: bfd387657ce367ef78f5fecd183ecd35eee676e57f8359dd960c8613d72195ee
       TAG: v0.1.0-preview.1
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
           persist-credentials: false
@@ -29,7 +29,7 @@ jobs:
           git -C candidate rev-parse HEAD
           python3 candidate/examples/proved_decimal_argv/acceptance.py
           python3 -m unittest discover -s candidate/examples/proved_decimal_argv -p test_acceptance.py -v
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 249675a02b25415ae6456af04810283c08f3bc27
           path: producer
@@ -102,7 +102,7 @@ jobs:
           install -m 755 "$bin/examples/decimal_argv/decimal_argv" "$RUNNER_TEMP/decimal-argv-producer"
           sha256sum "$RUNNER_TEMP/decimal-argv-producer"
           bazel shutdown
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 249675a02b25415ae6456af04810283c08f3bc27
           path: verifier
