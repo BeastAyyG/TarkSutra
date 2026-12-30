@@ -1,6 +1,6 @@
 <div align="center">
 
-# TarkSutra ? तर्कसूत्र
+# TarkSutra · तर्कसूत्र
 
 Research language and proof system: systems programs with machine-checked correctness contracts.
 
