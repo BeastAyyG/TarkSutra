@@ -22,7 +22,7 @@ jobs:
       run:
         working-directory: antt
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustc -vV
       - run: cargo test --locked -p antt-appendvec -- --test-threads=2
       - run: cargo clippy --locked -p antt-appendvec --all-targets -- -D warnings
@@ -34,7 +34,7 @@ jobs:
       run:
         working-directory: antt
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup component add miri rust-src
       - name: Run original Miri gate with landing freshness normalization
         shell: bash

@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: experiment
           persist-credentials: false
@@ -68,12 +68,12 @@ jobs:
           "$work/blood" test
           "$work/blood" run > "$RUNNER_TEMP/blood-roster.txt"
           python3 compare.py < "$RUNNER_TEMP/blood-roster.txt"
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 94ba47930fcc8c5cfc5194fa7448802bf21458e1
           path: decoder
           persist-credentials: false
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: 249675a02b25415ae6456af04810283c08f3bc27
           path: source
